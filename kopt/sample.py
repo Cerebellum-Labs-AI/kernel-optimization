@@ -12,7 +12,7 @@ import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from kopt import kernelbench
+from kopt.tasks import load_tasks
 from kopt.prompt import build_messages, extract_code
 
 
@@ -106,7 +106,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", required=True)
     ap.add_argument("--model-path", default=None, help="tinker:// checkpoint to sample instead of the base")
-    ap.add_argument("--levels", default="2")
+    ap.add_argument("--levels", default=None, help="KernelBench levels, e.g. 2,1 (evaluation only)")
+    ap.add_argument("--tasks", default=None, help="jsonl of {id, src} (training / validation tasks)")
     ap.add_argument("--k", type=int, default=8)
     ap.add_argument("--k-l1", type=int, default=None)
     ap.add_argument("--limit", type=int, default=None)
@@ -116,9 +117,10 @@ def main():
     ap.add_argument("--effort", default="high", help="Claude effort")
     ap.add_argument("--think", type=float, default=None, help="Inkling thinking effort in [0,1); default 0.9")
     a = ap.parse_args()
-    for lv in [int(x) for x in a.levels.split(",")]:
-        tasks = kernelbench.load(lv)[: a.limit]
-        k = a.k_l1 if (lv == 1 and a.k_l1) else a.k
+    sets = [(load_tasks(a.tasks), a.k)] if a.tasks else [
+        (load_tasks(f"kb:{lv}"), a.k_l1 if (int(lv) == 1 and a.k_l1) else a.k) for lv in a.levels.split(",")]
+    for tasks, k in sets:
+        tasks = tasks[: a.limit]
         if a.model.startswith("claude"):
             sample_claude(a.model, tasks, k, a.out, max(a.max_tokens, 32000), a.effort)
         else:

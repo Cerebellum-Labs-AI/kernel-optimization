@@ -12,14 +12,15 @@ from collections import defaultdict
 
 import modal
 
-from kopt import kernelbench
+from kopt.tasks import load_tasks
 
 GRADER_VERSION = "g6"
 CHUNK = 4
 
 
-def main(src, dst):
-    tasks = {t["id"]: t for lv in (1, 2) for t in kernelbench.load(lv)}
+def main(src, dst, task_spec=None, n_trials=None):
+    specs = [task_spec] if task_spec else ["kb:1", "kb:2"]
+    tasks = {t["id"]: t for sp in specs for t in load_tasks(sp)}
     done = set()
     if os.path.exists(dst):
         done = {(r["task"], r["i"]) for r in map(json.loads, open(dst))}
@@ -43,6 +44,8 @@ def main(src, dst):
     fn = modal.Function.from_name("kernel-grader", "grade")
     # tighter limits than the grader defaults: broken kernels should fail fast
     cfg = {"first_call_timeout": 120.0, "call_timeout_min": 6.0, "call_timeout_factor": 40.0}
+    if n_trials:
+        cfg["n_trials"] = int(n_trials)
 
     def call(job):
         tid, rs = job
@@ -54,7 +57,7 @@ def main(src, dst):
 
     from concurrent.futures import ThreadPoolExecutor, as_completed
     n = 0
-    with ThreadPoolExecutor(64) as ex:
+    with ThreadPoolExecutor(24) as ex:
         for fut in as_completed([ex.submit(call, j) for j in jobs]):
             (tid, rs), res = fut.result()
             for r, g in zip(rs, res):
@@ -68,4 +71,4 @@ def main(src, dst):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2])
+    main(*sys.argv[1:])
