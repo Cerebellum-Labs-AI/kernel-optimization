@@ -22,19 +22,26 @@ def best_of_k(flags, k):
     return 1.0 - math.comb(n - s, k) / math.comb(n, k)
 
 
+def fit_tasks(path="results/exp0_reference_L4.jsonl"):
+    """Tasks whose reference runs on the grading GPU. Others are excluded everywhere."""
+    return {r["id"] for r in map(json.loads, open(path)) if r["ok"]}
+
+
 def summarize(rows, margin=1.0, ks=(1, 2, 4, 8)):
     out = {}
+    fit = fit_tasks()
+    rows = [r for r in rows if r["task"] in fit]
     for level in sorted({r["task"].split("_")[0] for r in rows}):
         rs = [r for r in rows if r["task"].startswith(level + "_")]
         by = defaultdict(list)
         for r in rs:
             by[r["task"]].append(r)
-        ntask = 100
+        ntask = sum(1 for t in fit if t.startswith(level + "_"))
         def rate(pred, k):
             return sum(best_of_k([pred(r) for r in v], k) for v in by.values()) / ntask
         strict = lambda r: r["status"] == "ok"
         sp = [r["speedup"] for r in rs if strict(r)]
-        d = {"samples": len(rs), "tasks_seen": len(by), "k_max": max(len(v) for v in by.values()),
+        d = {"n_tasks": ntask, "samples": len(rs), "tasks_seen": len(by), "k_max": max(len(v) for v in by.values()),
              "status": dict(Counter(r["status"] for r in rs).most_common()),
              "geomean_speedup_of_strict_correct": math.exp(sum(map(math.log, sp)) / len(sp)) if sp else None,
              "needs_review": sum(1 for r in rs if r.get("needs_review") and strict(r))}

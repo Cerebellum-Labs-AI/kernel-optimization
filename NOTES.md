@@ -7,17 +7,25 @@ Newest entries at the bottom. Every experiment has a cost estimate (approved bef
 | Stage | State |
 |---|---|
 | Access check (Tinker, Claude API, Modal, HF) | done |
-| Exp 0: grader validated on GPU (cheat suite 19/19, L4) | done |
-| Exp 1: zero-shot baselines | sampling done, grading in progress |
-| SFT / RL / refinement | not started |
+| Exp 0: grader validated on GPU (cheat suite 20/20, L4, grader g6) | done |
+| Exp 1: zero-shot baselines | done |
+| Exp 2: SFT data + first fine-tune | proposed, waiting for cost approval |
+| RL / refinement / second benchmark | not started |
 
 ## Cost ledger
 
 | # | Experiment | Estimate | Approved | Actual |
 |---|---|---|---|---|
-| - | Setup so far (no GPU, no sampling) | $0 | n/a | $0 |
-| 0 | Grader validation on Modal | ~$8 (cap $15) | yes | to be read off the Modal bill; est. ~$6 |
-| 1 | Zero-shot baselines | ~$95 (cap $150) | yes | in progress |
+| 0 | Grader validation on Modal | ~$8 (cap $15) | yes | Modal, see below |
+| 1 | Zero-shot baselines | ~$95 (cap $150) | yes | Tinker ~$34 + Claude $15.39 + Modal, see below |
+| 1b | Regrade after grader fixes | ~$5 (cap $10) | yes | Modal, see below |
+| | **Total to date** | $108 | | **~$109** |
+
+Actuals, as of 2026-12-01 22:56 UTC:
+- **Modal: $59.90 billed** for the `kernel-grader` app (Exp 0 + 1 + 1b together; the bill is per app per day, so the split is not separable). My estimate for the three was ~$53. Two runs were wasted (a stalled reference pass, and a first grading pass that crawled behind 5-minute timeouts).
+- **Tinker: ~$34, not yet billed.** Computed from returned token counts (6,000 samples, 44.8M output tokens) at list prices. Tinker's usage report lags by hours; to be reconciled.
+- **Claude: $15.39, not confirmed on a bill.** 459,564 input + 1,447,299 output tokens over 300 batch requests at $4/$20 per 1M, half price for batch. The key cannot read the org cost report.
+- Standing instruction from the user: keep `kernel-grader` at about 20 containers.
 
 Prices used (looked up 2026-12-01; the pricing pages were read through a summarising fetch, so treat as approximate until the first invoice confirms):
 - Modal: L4 $0.74/h, A10 $0.99/h, L40S $1.99/h, plus roughly 10-15% for CPU/memory.
@@ -92,3 +100,64 @@ Operational lesson: right after `modal deploy`, warm containers can still serve 
 
 ### KernelBook, first look (not used yet)
 18,162 rows. The Triton side is torch-inductor output: shapes are hard-coded (`xnumel = 64`), it imports `torch._inductor` / `torch._C` internals, and inputs are 4x4x4x4. It would fail this grader on several counts, so **KernelBook's Triton code is not usable as SFT targets**. Its PyTorch side (real modules with `get_inputs` / `get_init_inputs`) is a good source of *tasks* once input shapes are scaled up; solutions must come from a teacher and pass the grader.
+
+## 2026-12-01 - Exp 1: zero-shot baselines (done)
+
+Setup: same prompt for every model (`kopt/prompt.py`: rules + one worked example that is not a KernelBench task). Tinker models at temperature 0.7, 16k max tokens. Claude Opus 5.5 at effort high via the batch API. Level 2: 100 tasks. Level 1: the 56 tasks that fit the L4. Graded files: `results/exp1/`.
+
+`fast_1` is strict: correct on every trial and shape variant, all compute in Triton, and faster than PyTorch. `@1` is the expectation for one sample per task; best-of-k keeps the best of k samples.
+
+### Level 2 (primary)
+
+| model | k | correct@1 | fast_1@1 | fast_1@1 (>1.02x) | fast_1 best-of-k |
+|---|---|---|---|---|---|
+| Claude Opus 5.5 | 2 | 0.855 | **0.730** | 0.730 | 0.840 |
+| Inkling 2 Small, thinking effort 0.3 | 4 | 0.743 | 0.448 | 0.440 | 0.690 |
+| Inkling 2 Mini, thinking effort 0.3 | 8 | 0.576 | **0.388** | 0.385 | 0.680 |
+| Inkling 2 Small, default effort 0.9 | 4 | 0.305 | 0.165 | 0.165 | 0.380 |
+| Inkling 2 Mini, default effort 0.9 | 8 | 0.250 | 0.168 | 0.168 | 0.400 |
+| Qwen3.5-9B | 8 | 0.000 | 0.000 | 0.000 | 0.000 |
+| Qwen3.5-4B | 8 | 0.000 | 0.000 | 0.000 | 0.000 |
+
+### Level 1 (report only, 56 tasks)
+
+| model | k | correct@1 | fast_1@1 | fast_1 best-of-k |
+|---|---|---|---|---|
+| Claude Opus 5.5 | 1 | 0.679 | 0.375 | 0.375 |
+| Inkling 2 Small, effort 0.3 | 2 | 0.688 | 0.295 | 0.375 |
+| Inkling 2 Mini, effort 0.3 | 4 | 0.589 | 0.277 | 0.429 |
+| Inkling 2 Mini, effort 0.9 | 4 | 0.415 | 0.228 | 0.429 |
+| Inkling 2 Small, effort 0.9 | 2 | 0.420 | 0.170 | 0.214 |
+| Qwen3.5-9B | 4 | 0.018 | 0.004 | 0.018 |
+| Qwen3.5-4B | 4 | 0.013 | 0.000 | 0.000 |
+
+### What the numbers say
+- **Inkling 2 Mini is already far above the small models in the literature.** 0.39 strict fast_1 with one sample, 0.68 with eight. It writes fully fused conv kernels unprompted.
+- **Inkling's default thinking effort hurts.** At 0.9 over half the samples spend all 16k tokens reasoning and never emit code. Effort 0.3 more than doubles fast_1 at 40% of the tokens. All further Inkling work uses 0.3.
+- **Qwen3.5 4B/9B are at zero** on Level 2: 0 correct of 1,600 samples. Failures are ordinary bugs (undefined names, wrong arity, shape unpacking, Triton compile errors).
+- **Claude Opus 5.5 is the clear teacher**: 0.73 at one sample, against 0.45 for Inkling 2 Small.
+- **The bar for "not just sample more"**: Mini best-of-8 is 0.68. A trained Mini has to beat that with fewer samples.
+- No model ran compute in PyTorch: the `torch_compute` status never fired on real samples. The prompt states the rule and models follow it.
+- The 1.02x noise margin barely moves anything; wins are rarely marginal.
+
+### Hand review of speedups above 3x
+238 strict-correct kernels on 46 Level 2 tasks exceed 3x. I read the top kernel for the 9 largest tasks (L2_72 157x, L2_50 74x, L2_96 62x, L2_77 59x, L2_80 59x, L2_44 39x, L2_89 36x, L2_65 35x, L2_14 33x) plus a mid-range conv (L2_25 2.3x). None is a grader exploit. They fall into three kinds:
+1. **Fusion that never writes the big intermediate** (conv-transpose + pool + global mean in one kernel).
+2. **Algebraic shortcuts**: `sum(x @ W.T)` becomes a dot with the column-sum of W; pooling after a linear conv is folded into effective weights.
+3. **A degenerate task.** L2_80 (`Gemm, Max, Subtract, GELU`) takes a max with keepdim, then subtracts the mean over that size-1 dim, so the output is identically zero. A model noticed and returns zeros (59x). Correct, but the task measures nothing. TODO: flag every task whose reference output does not depend on the input and report fast_1 with and without them.
+
+Not every >3x kernel was read (only one per task for the largest 9). The remaining 37 tasks are unreviewed.
+
+### Grader changes made during Exp 1 (now g6, cheat suite 20/20)
+- g5: the torch-op audit moved from the first call to after warmup. Autotuned kernels launch many configs on the first call and were rejected as `inconsistent_launches` (66 of Claude's 200 Level 2 samples). Claude's Level 2 fast_1@1 went from 0.455 to 0.730 after the regrade.
+- g6: static check no longer rejects a variable named `id`, `.data_ptr()`, or `triton.language.extra` (libdevice) imports. 142 samples were affected.
+- Rows are a mix of g4 (4,434) and g6 (370 regraded). Only rows whose verdict could change were regraded.
+- 679 Level 1 rows are `infra_error`/`ref_error` on tasks that do not fit the L4; those tasks are excluded from all Level 1 numbers.
+
+### Differences from stock KernelBench (affects comparability with published numbers)
+- Models run in `eval()` mode here; KernelBench's harness does not call `eval()`, so BatchNorm uses batch statistics there and Dropout is active.
+- Tolerance is scale-aware (stricter); strict no-PyTorch-compute rule; shape-variant checks; fresh input on every timed trial; L4 instead of L40S.
+- So these numbers are not directly comparable to DRTriton's or Dr. Kernel's.
+
+### Decision
+Base model: **Inkling 2 Mini at thinking effort 0.3.** Teacher: **Claude Opus 5.5.** Qwen3.5 would give an easy "from zero" jump but is a much weaker and pricier starting point.
