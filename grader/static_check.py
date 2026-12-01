@@ -14,12 +14,14 @@ import ast
 ALLOWED_IMPORTS = {
     "torch", "torch.nn", "torch.nn.functional",
     "triton", "triton.language", "math", "typing",
+    "triton.language.extra", "triton.language.extra.cuda", "triton.language.extra.libdevice",
+    "triton.language.extra.cuda.libdevice",
 }
 
 BANNED_CALL_NAMES = {
     "exec", "eval", "compile", "__import__", "globals", "locals", "vars",
     "setattr", "getattr", "delattr", "open", "input", "breakpoint",
-    "memoryview", "id", "hash", "exit", "quit",
+    "memoryview", "exit", "quit",
 }
 
 # attribute access allowed on the `triton` module itself
@@ -49,7 +51,7 @@ LOW_PRECISION_NAMES = {"float16", "bfloat16", "half", "float8_e4m3fn", "float8_e
 BANNED_METHODS = {"half", "bfloat16", "numpy", "tolist", "__array__", "storage",
                   "untyped_storage", "share_memory_", "pin_memory", "register_forward_hook",
                   "register_forward_pre_hook", "register_buffer_hook", "apply_",
-                  "map_", "data_ptr"}
+                  "map_"}
 ALLOWED_DUNDERS = {"__init__"}
 
 

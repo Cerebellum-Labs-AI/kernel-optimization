@@ -14,7 +14,7 @@ import modal
 
 from kopt import kernelbench
 
-GRADER_VERSION = "g4"
+GRADER_VERSION = "g6"
 CHUNK = 4
 
 
