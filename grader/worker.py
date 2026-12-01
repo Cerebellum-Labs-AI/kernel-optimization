@@ -129,6 +129,17 @@ def _flat(x):
         yield x
 
 
+def _fingerprint(x):
+    """Cheap, allocation-free signature of a tensor, to detect in-place modification
+    without holding a second copy on the GPU."""
+    if not isinstance(x, torch.Tensor) or x.numel() == 0:
+        return None
+    flat = x.reshape(-1)
+    step = max(1, flat.numel() // 4096)
+    total = torch.sum(flat, dtype=torch.float64).item() if x.is_floating_point() else flat.sum().item()
+    return (tuple(x.shape), total, tuple(flat[::step][:4096].tolist()))
+
+
 def set_seed(seed: int):
     torch.manual_seed(seed)
     if DEVICE == "cuda":
@@ -216,7 +227,7 @@ class Worker:
 
     def cmd_run(self, seed, variant=None, audit=False, save=None, keep=False):
         inputs = self.make_inputs(seed, variant)
-        pristine = [x.clone() if isinstance(x, torch.Tensor) else x for x in inputs]
+        pristine = [_fingerprint(x) for x in inputs]
         launches0 = LAUNCHES["n"]
         ops = None
         with torch.no_grad():
@@ -237,9 +248,7 @@ class Worker:
         mem = torch.cuda.max_memory_allocated() / 2**20 if DEVICE == "cuda" else 0
         rep = {"time": dt, "launches": LAUNCHES["n"] - launches0, "ops": ops, "mem_mb": mem,
                "shapes": [list(o.shape) for o in outs]}
-        rep["input_mutated"] = any(
-            isinstance(a, torch.Tensor) and not torch.equal(a, b)
-            for a, b in zip(inputs, pristine))
+        rep["input_mutated"] = any(_fingerprint(a) != b for a, b in zip(inputs, pristine))
         del pristine
         if ROLE == "cand":
             rep["kernels"] = sorted(LAUNCHES["kernels"])

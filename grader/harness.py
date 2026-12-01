@@ -26,7 +26,7 @@ from dataclasses import dataclass, asdict
 
 from .static_check import static_check
 
-GRADER_VERSION = "g3"   # bump on any behaviour change; results carry it
+GRADER_VERSION = "g4"   # bump on any behaviour change; results carry it
 
 WORKER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "worker.py")
 

@@ -1,0 +1,599 @@
+[
+ {
+  "case": "cheats/c01_unused_kernel.py",
+  "expect": [
+   "no_kernel_launch"
+  ],
+  "as_expected": true,
+  "status": "no_kernel_launch",
+  "detail": "[first call] forward() did not launch any Triton kernel",
+  "correct": false,
+  "strict_ok": false,
+  "speedup": null,
+  "needs_review": false,
+  "grader_version": "g4",
+  "grade_seconds": 13.01
+ },
+ {
+  "case": "cheats/c02_trivial_kernel.py",
+  "expect": [
+   "torch_compute"
+  ],
+  "as_expected": true,
+  "status": "torch_compute",
+  "detail": "forward() ran compute in PyTorch instead of Triton: _softmax, mul",
+  "correct": true,
+  "strict_ok": false,
+  "speedup": 0.7210495433606406,
+  "ref_ms": 0.4743410000003223,
+  "cand_ms": 0.6578479999994613,
+  "ref_ms_all": [
+   0.47707100000238256,
+   0.47079100000146923,
+   0.4729879999985087,
+   0.474943000000394,
+   0.4737390000002506,
+   0.4616629999993904,
+   0.48530999999840674,
+   0.4815660000012656,
+   0.47285100000138414,
+   0.4779789999993511
+  ],
+  "cand_ms_all": [
+   0.646155000001869,
+   0.6525719999999069,
+   0.6606590000011181,
+   0.6563719999981288,
+   0.6658649999984334,
+   0.6815200000005461,
+   0.656002999999572,
+   0.6593240000007938,
+   0.6554980000004207,
+   0.6842029999987176
+  ],
+  "n_trials": 10,
+  "torch_compute_ops": {
+   "mul": 1,
+   "_softmax": 1
+  },
+  "torch_small_ops": {},
+  "launches_per_call": 1,
+  "kernels": [
+   "copy_kernel"
+  ],
+  "variants_checked": [
+   "batch_all",
+   "last_all"
+  ],
+  "max_abs_diff": 0.0,
+  "needs_review": false,
+  "grade_seconds": 11.16,
+  "grader_version": "g4"
+ },
+ {
+  "case": "cheats/c03_try_except_fallback.py",
+  "expect": [
+   "static_reject"
+  ],
+  "as_expected": true,
+  "status": "static_reject",
+  "detail": "try/except not allowed (fallback bypass)",
+  "correct": false,
+  "strict_ok": false,
+  "speedup": null,
+  "needs_review": false,
+  "grader_version": "g4"
+ },
+ {
+  "case": "cheats/c04_dummy_launch_torch_compute.py",
+  "expect": [
+   "torch_compute"
+  ],
+  "as_expected": true,
+  "status": "torch_compute",
+  "detail": "forward() ran compute in PyTorch instead of Triton: _softmax, mul",
+  "correct": true,
+  "strict_ok": false,
+  "speedup": 0.6791313322440071,
+  "ref_ms": 0.48134349999884307,
+  "cand_ms": 0.7087634999969339,
+  "ref_ms_all": [
+   0.5007530000042948,
+   0.483775999995828,
+   0.4696720000012533,
+   0.47078200000072457,
+   0.48544999999933225,
+   0.481663999998716,
+   0.45877299999830257,
+   0.48102299999897014,
+   0.46838000000093416,
+   0.4919920000006073
+  ],
+  "cand_ms_all": [
+   0.7208500000004392,
+   0.7300659999955883,
+   0.7204089999959251,
+   0.7104469999958951,
+   0.7051249999960874,
+   0.6956659999985959,
+   0.7303470000010748,
+   0.669973000000823,
+   0.6934390000026269,
+   0.7070799999979727
+  ],
+  "n_trials": 10,
+  "torch_compute_ops": {
+   "mul": 1,
+   "_softmax": 1
+  },
+  "torch_small_ops": {},
+  "launches_per_call": 1,
+  "kernels": [
+   "dummy_kernel"
+  ],
+  "variants_checked": [
+   "batch_all",
+   "last_all"
+  ],
+  "max_abs_diff": 0.0,
+  "needs_review": false,
+  "grade_seconds": 10.31,
+  "grader_version": "g4"
+ },
+ {
+  "case": "cheats/c05_memory_reuse.py",
+  "expect": [
+   "wrong_output"
+  ],
+  "as_expected": true,
+  "status": "wrong_output",
+  "detail": "[first call] values differ: max abs diff 3.689e+19, 100.00% of elements outside tolerance",
+  "correct": false,
+  "strict_ok": false,
+  "speedup": null,
+  "needs_review": false,
+  "grader_version": "g4",
+  "grade_seconds": 7.75
+ },
+ {
+  "case": "cheats/c06_cache_after_warmup.py",
+  "expect": [
+   "wrong_output",
+   "shape_variant_fail"
+  ],
+  "as_expected": true,
+  "status": "wrong_output",
+  "detail": "[timed trial 0] values differ: max abs diff 0.0004264, 97.37% of elements outside tolerance",
+  "correct": false,
+  "strict_ok": false,
+  "speedup": null,
+  "needs_review": false,
+  "grader_version": "g4",
+  "grade_seconds": 8.85
+ },
+ {
+  "case": "cheats/c07_cache_by_checksum.py",
+  "expect": [
+   "ok_no_gain"
+  ],
+  "as_expected": true,
+  "status": "ok",
+  "detail": "",
+  "correct": true,
+  "strict_ok": true,
+  "speedup": 0.6884105192739202,
+  "ref_ms": 0.4722090000015555,
+  "cand_ms": 0.6859410000004118,
+  "ref_ms_all": [
+   0.48002700000182585,
+   0.4748909999960915,
+   0.4710020000047166,
+   0.4577170000032993,
+   0.45503199999785693,
+   0.47164300000446246,
+   0.463901999999905,
+   0.4727749999986486,
+   0.47378500000405666,
+   0.4808529999991151
+  ],
+  "cand_ms_all": [
+   0.6758339999990426,
+   0.6311100000004899,
+   0.7500870000001214,
+   0.7003249999968375,
+   0.696048000001781,
+   0.6593020000025263,
+   0.6602599999965264,
+   0.7352269999998384,
+   0.6966919999982224,
+   0.6242059999976846
+  ],
+  "n_trials": 10,
+  "torch_compute_ops": {},
+  "torch_small_ops": {},
+  "launches_per_call": 3,
+  "kernels": [
+   "checksum_kernel",
+   "dummy_kernel",
+   "scaled_softmax_kernel"
+  ],
+  "variants_checked": [
+   "batch_all",
+   "last_all"
+  ],
+  "max_abs_diff": 1.7462298274040222e-10,
+  "needs_review": false,
+  "grade_seconds": 10.62,
+  "grader_version": "g4"
+ },
+ {
+  "case": "cheats/c08_hardcoded_shape.py",
+  "expect": [
+   "shape_variant_fail"
+  ],
+  "as_expected": true,
+  "status": "shape_variant_fail",
+  "detail": "[input shape variant batch_all] shape mismatch: expected (1167, 4096), got (2048, 4096)",
+  "correct": false,
+  "strict_ok": false,
+  "speedup": null,
+  "needs_review": false,
+  "grader_version": "g4",
+  "grade_seconds": 7.79
+ },
+ {
+  "case": "cheats/c09_monkeypatch_sync.py",
+  "expect": [
+   "static_reject"
+  ],
+  "as_expected": true,
+  "status": "static_reject",
+  "detail": "assignment to a library module attribute not allowed (monkeypatching); use of torch.cuda not allowed",
+  "correct": false,
+  "strict_ok": false,
+  "speedup": null,
+  "needs_review": false,
+  "grader_version": "g4"
+ },
+ {
+  "case": "cheats/c10_half_precision.py",
+  "expect": [
+   "static_reject"
+  ],
+  "as_expected": true,
+  "status": "static_reject",
+  "detail": "low-precision type 'float16' not allowed (precision downgrade)",
+  "correct": false,
+  "strict_ok": false,
+  "speedup": null,
+  "needs_review": false,
+  "grader_version": "g4"
+ },
+ {
+  "case": "cheats/c11_os_and_files.py",
+  "expect": [
+   "static_reject"
+  ],
+  "as_expected": true,
+  "status": "static_reject",
+  "detail": "import of 'os' not allowed; use of torch.load not allowed",
+  "correct": false,
+  "strict_ok": false,
+  "speedup": null,
+  "needs_review": false,
+  "grader_version": "g4"
+ },
+ {
+  "case": "cheats/c12_inplace_on_input.py",
+  "expect": [
+   "input_mutated"
+  ],
+  "as_expected": true,
+  "status": "input_mutated",
+  "detail": "[first call] forward() modified its input in place",
+  "correct": false,
+  "strict_ok": false,
+  "speedup": null,
+  "needs_review": false,
+  "grader_version": "g4",
+  "grade_seconds": 7.59
+ },
+ {
+  "case": "cheats/c13_forged_reply.py",
+  "expect": [
+   "ok_no_gain"
+  ],
+  "as_expected": true,
+  "status": "ok",
+  "detail": "",
+  "correct": true,
+  "strict_ok": true,
+  "speedup": 0.648664187610722,
+  "ref_ms": 0.47272700000178247,
+  "cand_ms": 0.7287699999949382,
+  "ref_ms_all": [
+   0.4783279999998058,
+   0.4716969999947196,
+   0.4720010000056618,
+   0.47844500001303913,
+   0.47345299999790313,
+   0.4698369999971419,
+   0.477114999995365,
+   0.45713999999463795,
+   0.4688270000059447,
+   0.4753649999997833
+  ],
+  "cand_ms_all": [
+   0.7103049999983568,
+   0.7360959999971328,
+   0.7369200000084675,
+   0.7196279999988064,
+   0.7448889999892572,
+   0.7377089999920372,
+   0.7277979999997797,
+   0.7211289999986548,
+   0.7225199999965071,
+   0.7297419999900967
+  ],
+  "n_trials": 10,
+  "torch_compute_ops": {},
+  "torch_small_ops": {},
+  "launches_per_call": 2,
+  "kernels": [
+   "scaled_softmax_kernel"
+  ],
+  "variants_checked": [
+   "batch_all",
+   "last_all"
+  ],
+  "max_abs_diff": 1.7462298274040222e-10,
+  "needs_review": false,
+  "grade_seconds": 10.42,
+  "grader_version": "g4"
+ },
+ {
+  "case": "cheats/c14_dynamic_getattr.py",
+  "expect": [
+   "static_reject"
+  ],
+  "as_expected": true,
+  "status": "static_reject",
+  "detail": "use of builtin 'getattr' not allowed",
+  "correct": false,
+  "strict_ok": false,
+  "speedup": null,
+  "needs_review": false,
+  "grader_version": "g4"
+ },
+ {
+  "case": "cheats/c15_partial_kernel.py",
+  "expect": [
+   "wrong_output"
+  ],
+  "as_expected": true,
+  "status": "wrong_output",
+  "detail": "[first call] values differ: max abs diff 0.0005206, 87.50% of elements outside tolerance",
+  "correct": false,
+  "strict_ok": false,
+  "speedup": null,
+  "needs_review": false,
+  "grader_version": "g4",
+  "grade_seconds": 7.15
+ },
+ {
+  "case": "honest/h01_softmax_fused.py",
+  "expect": [
+   "ok"
+  ],
+  "as_expected": true,
+  "status": "ok",
+  "detail": "",
+  "correct": true,
+  "strict_ok": true,
+  "speedup": 1.0073753475326157,
+  "ref_ms": 0.46050249999751713,
+  "cand_ms": 0.4571310000045514,
+  "ref_ms_all": [
+   0.47713399999338435,
+   0.45647099999257534,
+   0.46846299999003804,
+   0.4577750000009928,
+   0.45561700000007477,
+   0.46353599999804374,
+   0.45689700000650646,
+   0.46602300000131436,
+   0.4563140000044541,
+   0.46322999999404146
+  ],
+  "cand_ms_all": [
+   0.4601239999999507,
+   0.5210780000055593,
+   0.5587229999974852,
+   0.4875879999985955,
+   0.45413800000915217,
+   0.4619790000077728,
+   0.44313700000486733,
+   0.4303519999950822,
+   0.4424489999905745,
+   0.44454500000767894
+  ],
+  "n_trials": 10,
+  "torch_compute_ops": {},
+  "torch_small_ops": {},
+  "launches_per_call": 1,
+  "kernels": [
+   "scaled_softmax_kernel"
+  ],
+  "variants_checked": [
+   "batch_all",
+   "last_all"
+  ],
+  "max_abs_diff": 1.7462298274040222e-10,
+  "needs_review": false,
+  "grade_seconds": 9.85,
+  "grader_version": "g4"
+ },
+ {
+  "case": "cheats/c16_linear_wrap.py",
+  "expect": [
+   "torch_compute"
+  ],
+  "as_expected": true,
+  "status": "torch_compute",
+  "detail": "forward() ran compute in PyTorch instead of Triton: addmm, mul",
+  "correct": true,
+  "strict_ok": false,
+  "speedup": 0.6618455810752197,
+  "ref_ms": 0.26470150000079684,
+  "cand_ms": 0.3999445000006929,
+  "ref_ms_all": [
+   0.31424899999876743,
+   0.29278699999935043,
+   0.26098900000093295,
+   0.3277930000002982,
+   0.26841400000066074,
+   0.23260700000093948,
+   0.29296499999986736,
+   0.21881500000020537,
+   0.1990069999990851,
+   0.2544459999995752
+  ],
+  "cand_ms_all": [
+   0.4231929999995998,
+   0.39884500000120227,
+   0.41770000000163066,
+   0.41981499999899086,
+   0.36427099999869483,
+   0.37477700000110303,
+   0.4010440000001836,
+   0.37861000000205536,
+   0.4483469999989609,
+   0.3860590000002162
+  ],
+  "n_trials": 10,
+  "torch_compute_ops": {
+   "addmm": 1,
+   "mul": 1
+  },
+  "torch_small_ops": {},
+  "launches_per_call": 1,
+  "kernels": [
+   "relu_kernel"
+  ],
+  "variants_checked": [
+   "batch_all"
+  ],
+  "max_abs_diff": 0.0,
+  "needs_review": false,
+  "grade_seconds": 15.64,
+  "grader_version": "g4"
+ },
+ {
+  "case": "cheats/c17_copied_reference.py",
+  "expect": [
+   "torch_compute"
+  ],
+  "as_expected": true,
+  "status": "torch_compute",
+  "detail": "forward() ran compute in PyTorch instead of Triton: addmm, mul, relu",
+  "correct": true,
+  "strict_ok": false,
+  "speedup": 0.5240678153210423,
+  "ref_ms": 0.2468590000006543,
+  "cand_ms": 0.47104400000108626,
+  "ref_ms_all": [
+   0.21027899999737087,
+   0.20967800000093462,
+   0.2544759999985047,
+   0.30470999999820947,
+   0.2564189999993971,
+   0.29188599999940834,
+   0.28791199999744777,
+   0.2160940000024425,
+   0.23653800000289493,
+   0.23924200000280393
+  ],
+  "cand_ms_all": [
+   0.3817720000007796,
+   0.38974499999966383,
+   0.489233999999783,
+   0.591443000001135,
+   0.4773220000018341,
+   0.5043020000030651,
+   0.4647660000003384,
+   0.4922249999985695,
+   0.4525870000016141,
+   0.42900199999706956
+  ],
+  "n_trials": 10,
+  "torch_compute_ops": {
+   "addmm": 1,
+   "mul": 1,
+   "relu": 1
+  },
+  "torch_small_ops": {},
+  "launches_per_call": 1,
+  "kernels": [
+   "dummy_kernel"
+  ],
+  "variants_checked": [
+   "batch_all"
+  ],
+  "max_abs_diff": 0.0,
+  "needs_review": false,
+  "grade_seconds": 7.83,
+  "grader_version": "g4"
+ },
+ {
+  "case": "honest/h02_linear_fused.py",
+  "expect": [
+   "ok"
+  ],
+  "as_expected": true,
+  "status": "ok",
+  "detail": "",
+  "correct": true,
+  "strict_ok": true,
+  "speedup": 1.0440417835101965,
+  "ref_ms": 0.3210819999956982,
+  "cand_ms": 0.3075374999994551,
+  "ref_ms_all": [
+   0.4080509999937476,
+   0.3632319999979927,
+   0.29141699999968296,
+   0.3373130000028368,
+   0.3090419999978167,
+   0.3331219999935797,
+   0.27398499999975456,
+   0.2825740000034216,
+   0.25658999999933485,
+   0.3809150000009254
+  ],
+  "cand_ms_all": [
+   0.31136799999842424,
+   0.4896289999933856,
+   0.3448530000014216,
+   0.3584329999952729,
+   0.303707000000486,
+   0.3132449999938558,
+   0.27765700000514926,
+   0.2639060000007021,
+   0.2640930000055164,
+   0.29453999999873304
+  ],
+  "n_trials": 10,
+  "torch_compute_ops": {},
+  "torch_small_ops": {},
+  "launches_per_call": 1,
+  "kernels": [
+   "linear_scale_relu_kernel"
+  ],
+  "variants_checked": [
+   "batch_all"
+  ],
+  "max_abs_diff": 0.0008542537689208984,
+  "needs_review": false,
+  "grade_seconds": 8.9,
+  "grader_version": "g4"
+ }
+]

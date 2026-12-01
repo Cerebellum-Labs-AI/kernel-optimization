@@ -22,14 +22,14 @@ app = modal.App(APP_NAME, image=image)
 
 
 @app.function(gpu=GPU, timeout=3600, max_containers=int(os.environ.get("KG_MAX_CONTAINERS", "20")),
-              scaledown_window=30, retries=1)
+              scaledown_window=30, retries=1, cpu=2.0, memory=24576)
 def grade(task_src: str, cand_srcs: list[str], cfg: dict | None = None) -> list[dict]:
     from grader.harness import grade_task
     return grade_task(task_src, cand_srcs, cfg)
 
 
 @app.function(gpu=GPU, timeout=1800, max_containers=int(os.environ.get("KG_MAX_CONTAINERS", "20")),
-              scaledown_window=30)
+              scaledown_window=30, cpu=2.0, memory=24576)
 def reference(task_src: str, cfg: dict | None = None) -> dict:
     import subprocess
 
