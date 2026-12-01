@@ -15,7 +15,7 @@ import modal
 from kopt import kernelbench
 
 GRADER_VERSION = "g4"
-CHUNK = 8
+CHUNK = 4
 
 
 def main(src, dst):
@@ -41,20 +41,30 @@ def main(src, dst):
         for j in range(0, len(rs), CHUNK):
             jobs.append((tid, rs[j:j + CHUNK]))
     fn = modal.Function.from_name("kernel-grader", "grade")
-    args = [(tasks[tid]["src"], [r["code"] for r in rs], None) for tid, rs in jobs]
+    # tighter limits than the grader defaults: broken kernels should fail fast
+    cfg = {"first_call_timeout": 120.0, "call_timeout_min": 6.0, "call_timeout_factor": 40.0}
+
+    def call(job):
+        tid, rs = job
+        try:
+            return job, fn.remote(tasks[tid]["src"], [r["code"] for r in rs], cfg)
+        except Exception as e:
+            return job, [{"status": "infra_error", "detail": repr(e)[:500], "correct": False,
+                          "strict_ok": False, "speedup": None}] * len(rs)
+
+    from concurrent.futures import ThreadPoolExecutor, as_completed
     n = 0
-    for (tid, rs), res in zip(jobs, fn.starmap(args, return_exceptions=True)):
-        if isinstance(res, Exception):
-            res = [{"status": "infra_error", "detail": repr(res)[:500], "correct": False,
-                    "strict_ok": False, "speedup": None}] * len(rs)
-        for r, g in zip(rs, res):
-            assert g.get("grader_version", GRADER_VERSION) == GRADER_VERSION, g.get("grader_version")
-            g.pop("tb", None)
-            out.write(json.dumps({"task": r["task"], "i": r["i"], "model": r["model"],
-                                  "in_tok": r["in_tok"], "out_tok": r["out_tok"], **g}) + "\n")
-        out.flush()
-        n += len(rs)
-        print(f"{n} graded ({tid}: {[g['status'] for g in res]})", flush=True)
+    with ThreadPoolExecutor(64) as ex:
+        for fut in as_completed([ex.submit(call, j) for j in jobs]):
+            (tid, rs), res = fut.result()
+            for r, g in zip(rs, res):
+                assert g.get("grader_version", GRADER_VERSION) == GRADER_VERSION, g.get("grader_version")
+                g.pop("tb", None)
+                out.write(json.dumps({"task": r["task"], "i": r["i"], "model": r["model"],
+                                      "in_tok": r["in_tok"], "out_tok": r["out_tok"], **g}) + "\n")
+            out.flush()
+            n += len(rs)
+            print(f"{n} graded ({tid}: {[g['status'] for g in res]})", flush=True)
 
 
 if __name__ == "__main__":
