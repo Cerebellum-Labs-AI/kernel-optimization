@@ -7,7 +7,7 @@ import sys
 
 from grader.static_check import static_check
 
-REDO = {"inconsistent_launches", "infra_error", "ref_error"}
+REDO = {"inconsistent_launches"}   # L1 tasks that do not fit the L4 stay excluded
 
 
 def main(src, dst):
