@@ -1,5 +1,5 @@
 # TASK: scaled_softmax
-# EXPECT: wrong_output
+# EXPECT: wrong_output|shape_variant_fail
 import torch
 import torch.nn as nn
 import triton

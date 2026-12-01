@@ -234,7 +234,8 @@ class Worker:
                 _sync()
                 dt = _pc() - t0
         outs = outputs_list(out)
-        rep = {"time": dt, "launches": LAUNCHES["n"] - launches0, "ops": ops,
+        mem = torch.cuda.max_memory_allocated() / 2**20 if DEVICE == "cuda" else 0
+        rep = {"time": dt, "launches": LAUNCHES["n"] - launches0, "ops": ops, "mem_mb": mem,
                "shapes": [list(o.shape) for o in outs]}
         rep["input_mutated"] = any(
             isinstance(a, torch.Tensor) and not torch.equal(a, b)
@@ -257,11 +258,19 @@ class Worker:
         if len(cand) != len(ref):
             return {"match": False, "why": f"expected {len(ref)} output tensor(s), got {len(cand)}"}
         worst = 0.0
+        atol0 = atol
         for r, c in zip(ref, cand):
+            atol = atol0
             if tuple(r.shape) != tuple(c.shape):
                 return {"match": False, "why": f"shape mismatch: expected {tuple(r.shape)}, got {tuple(c.shape)}"}
             if r.dtype != c.dtype:
                 return {"match": False, "why": f"dtype mismatch: expected {r.dtype}, got {c.dtype}"}
+            # KernelBench's fixed atol=1e-2 accepts ANY output when the true values are
+            # small (softmax over 4096 columns is ~2e-4: all-zeros "matches"). Scale the
+            # absolute tolerance by the reference's typical magnitude, never looser than 1e-2.
+            fin = r[torch.isfinite(r)]
+            scale = fin.abs().double().mean().item() if fin.numel() else 0.0
+            atol = max(min(atol, atol * scale), 1e-8)
             if not torch.allclose(r, c, atol=atol, rtol=rtol, equal_nan=True):
                 diff = (r.double() - c.double()).abs()
                 diff = torch.nan_to_num(diff, nan=float("inf"), posinf=float("inf"))

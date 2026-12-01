@@ -65,13 +65,14 @@ def main():
     for t, cs in by_task.items():
         for c, r in zip(cs, results[t]):
             ok = verdict(c, r)
+            ver = r.get("grader_version")
             bad += not ok
             sp = f"{r['speedup']:.2f}x" if r.get("speedup") else "-"
             print(f"{'PASS' if ok else 'MISS'}  {c['name']:<44} expect={'|'.join(c['expect']):<20} got={r['status']:<20} {sp:>7}  {r['detail'][:110]}")
             rows.append({"case": c["name"], "expect": c["expect"], "as_expected": ok, **r})
     if a.out:
         json.dump(rows, open(a.out, "w"), indent=1)
-    print(f"\n{len(rows) - bad}/{len(rows)} as expected")
+    print(f"\n{len(rows) - bad}/{len(rows)} as expected (grader {ver})")
     sys.exit(1 if bad else 0)
 
 

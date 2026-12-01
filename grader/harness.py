@@ -26,6 +26,8 @@ from dataclasses import dataclass, asdict
 
 from .static_check import static_check
 
+GRADER_VERSION = "g3"   # bump on any behaviour change; results carry it
+
 WORKER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "worker.py")
 
 VARIANTS = [
@@ -119,7 +121,7 @@ class Proc:
 
 def _fail(status, detail="", **kw):
     r = {"status": status, "detail": detail[:2000], "correct": False, "strict_ok": False,
-         "speedup": None, "needs_review": False}
+         "speedup": None, "needs_review": False, "grader_version": GRADER_VERSION}
     r.update(kw)
     return r
 
@@ -195,6 +197,7 @@ class TaskGrader:
         finally:
             cand.close()
         res["grade_seconds"] = round(time.time() - t_start, 2)
+        res["grader_version"] = GRADER_VERSION
         return res
 
     def _check(self, cand, seed, variant, timeout, audit=False):
@@ -315,15 +318,35 @@ def grade_task(task_src: str, cand_srcs: list[str], cfg: Config | dict | None = 
         g.close()
 
 
-def reference_only(task_src: str, cfg: Config | dict | None = None) -> dict:
-    """Check a task's reference runs on this GPU; report time and input variants."""
+def reference_only(task_src: str, cfg: Config | dict | None = None, n_aa: int = 10) -> dict:
+    """Check a task's reference runs on this GPU; report time, input variants, and an
+    A/A speedup (a second reference process timed against the first, same protocol as a
+    candidate) which measures the timing noise floor for this task."""
     if isinstance(cfg, dict):
         cfg = Config(**cfg)
     g = TaskGrader(task_src, cfg)
+    twin = None
     try:
         g._start_ref()
-        return {"ok": True, **g.ref_info}
+        out = {"ok": True, "grader_version": GRADER_VERSION, **g.ref_info}
+        cfg = g.cfg
+        twin = Proc("ref", g.task_path, None, cfg, g.dir)
+        r = twin.call(cfg.init_timeout, op="init", seed=cfg.seed)
+        a, b, mem = [], [], 0
+        for i in range(cfg.n_warmup + n_aa):
+            ra = g.ref.call(cfg.first_call_timeout, op="run", seed=cfg.seed + 300 + i)
+            rb = twin.call(cfg.first_call_timeout, op="run", seed=cfg.seed + 300 + i)
+            if not (ra["ok"] and rb["ok"]):
+                raise RuntimeError("A/A run failed: " + (ra.get("err") or rb.get("err") or ""))
+            mem = max(mem, ra.get("mem_mb", 0))
+            if i >= cfg.n_warmup:
+                a.append(ra["time"]); b.append(rb["time"])
+        out.update(ref_ms=statistics.median(a) * 1e3, aa_speedup=statistics.median(a) / statistics.median(b),
+                   ref_ms_all=[t * 1e3 for t in a], mem_mb=mem)
+        return out
     except Exception as e:
-        return {"ok": False, "err": str(e)[:1500]}
+        return {"ok": False, "err": str(e)[:1500], "grader_version": GRADER_VERSION}
     finally:
+        if twin:
+            twin.close()
         g.close()
