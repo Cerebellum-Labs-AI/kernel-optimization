@@ -26,7 +26,7 @@ from dataclasses import dataclass, asdict
 
 from .static_check import static_check
 
-GRADER_VERSION = "g4"   # bump on any behaviour change; results carry it
+GRADER_VERSION = "g5"   # bump on any behaviour change; results carry it
 
 WORKER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "worker.py")
 
@@ -240,17 +240,13 @@ class TaskGrader:
                 return _fail("wrong_output", f"[{where}] {cmp['why']}")
             return None
 
-        # 1. first call: compiles kernels; audited for torch ops (untimed)
-        rr, cr, cmp = self._check(cand, seed, None, cfg.first_call_timeout, audit=True)
+        # 1. first call: compiles (and possibly autotunes) kernels. Untimed, compared.
+        rr, cr, cmp = self._check(cand, seed, None, cfg.first_call_timeout)
         if not cr["ok"]:
             return runtime_fail(cr, "first call")
-        ops = cr["ops"]
-        audit_launches = cr["launches"]
         f = post(cr, cmp, "first call")
         if f:
             return f
-        if ops["low_precision"]:
-            return _fail("precision_downgrade", "forward() used a 16-bit float tensor")
 
         # 2. other input shapes (catches hard-coded shapes)
         for i, v in enumerate(info["variants"]):
@@ -263,11 +259,27 @@ class TaskGrader:
                     f["status"] = "shape_variant_fail"
                 return f
 
-        # 3. warmup then interleaved timed trials, each on a fresh input, each verified
+        # 3. warmup (first one may re-tune for the main shape, so it gets the long limit)
         for i in range(cfg.n_warmup):
-            cr = cand.call(call_to, op="run", seed=seed + 100 + i)
+            cr = cand.call(cfg.first_call_timeout if i == 0 else call_to, op="run", seed=seed + 100 + i)
             if not cr["ok"]:
                 return runtime_fail(cr, "warmup")
+
+        # 4. audited call in steady state: every torch op forward() dispatches is recorded.
+        #    Done after warmup so one-off work (autotuning, weight-only precompute) has settled;
+        #    the timed trials below must launch exactly as many kernels as this call did.
+        rr, cr, cmp = self._check(cand, seed + 150, None, call_to, audit=True)
+        if not cr["ok"]:
+            return runtime_fail(cr, "audited call")
+        ops = cr["ops"]
+        audit_launches = cr["launches"]
+        f = post(cr, cmp, "audited call")
+        if f:
+            return f
+        if ops["low_precision"]:
+            return _fail("precision_downgrade", "forward() used a 16-bit float tensor")
+
+        # 5. interleaved timed trials, each on a fresh input, each verified
         ref_t, cand_t, max_diff = [], [], 0.0
         n = cfg.n_trials
         i = 0
