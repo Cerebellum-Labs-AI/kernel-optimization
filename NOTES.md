@@ -313,3 +313,33 @@ Independent best-of-2/3/4 on the same tasks: 0.508 / 0.560 / 0.585. One-revision
 
 ### Cost
 Tinker ~$11 (1,600 calibration samples + 2,465 revisions). Modal ~$27 (today's bill $137.29 minus $110.52 at the end of Exp 2b). Hard tasks grade in ~10 s each, so my $0.010/candidate assumption was high; skipping calibration round 2 and the second pilot saved the rest.
+
+## 2026-12-02 - Finding: part of the matmul-task speedup is a precision setting (TF32)
+
+Found while hand-reviewing the four new > 3x tasks from Exp 3. L2_24, L2_27 and L2_46 are ordinary fusion (no large intermediate). L2_31 (`Conv2d, Min, Add, Multiply`, full-size output) showed 4.1x over cuDNN, which a plain FP32 kernel should not manage on an L4. Cause:
+
+- Triton's `tl.dot` uses **TF32** tensor cores by default (reduced mantissa in the multiply). PyTorch enables TF32 for cuDNN convolutions by default but **not** for `matmul` / `nn.Linear` (cuBLAS runs full FP32).
+- So on matmul-headed tasks a Triton kernel is compared against a reference doing more precise, slower arithmetic. TF32 error is ~1e-3 relative, inside the 1e-2 tolerance.
+- Measured (`results/exp0_reference_L4_tf32.jsonl`): with `torch.backends.cuda.matmul.allow_tf32 = True`, the Level 2 **Gemm / Matmul / BMM references run 2.2-2.7x faster** (median 2.34x for Gemm, 2.22x for Matmul). Conv-headed references are unchanged (ratio 1.00-1.02).
+- This affects 37 of the 100 Level 2 tasks, and any published Triton-vs-PyTorch number on stock KernelBench.
+
+Estimated fast_1 against a TF32-enabled reference (existing speedups rescaled by each task's measured reference ratio; an estimate, not a re-grade):
+
+| KernelBench L2 | as measured | vs TF32 reference (est.) |
+|---|---|---|
+| Claude Opus 5.5, fast_1@1 / best-of-2 | 0.730 / 0.840 | 0.710 / 0.820 |
+| Untrained Mini, fast_1@1 / best-of-8 | 0.388 / 0.680 | 0.291 / 0.610 |
+| With-reasoning SFT, fast_1@1 / best-of-8 | 0.417 / 0.720 | 0.294 / 0.640 |
+| Untrained Mini, 3-turn chain / any of 8 | 0.677 / 0.850 | 0.544 / 0.840 |
+| SFT, 3-turn chain / any of 8 | 0.698 / 0.840 | 0.539 / 0.810 |
+
+Reading:
+- Claude's wins barely move: they come from fusion and algebra, not from the precision gap.
+- **About a quarter of Mini's single-sample wins were matmul tasks that only beat the FP32 reference.** Untrained 0.388 -> 0.291.
+- **The with-reasoning fine-tune's +0.03 disappears** against the TF32 reference (0.294 vs 0.291). What it learned was mostly to win matmul tasks the easy way.
+- Refinement remains a large gain either way (0.291 -> 0.544 per chain), and 8 chains still reach 0.84.
+
+Actions taken:
+- Grader g7 adds `ref_tf32` (default off, so earlier results are unchanged; cheat suite 20/20).
+- **Exp 4 training data is graded against the TF32 reference**, so "faster than PyTorch" in the training signal cannot be earned from the precision gap. Decided without asking because it only makes the filter stricter; reversible.
+- Open decision for the user: which reference is the headline on KernelBench. Stock PyTorch (comparable to papers, flatters Triton on matmul) or TF32-enabled (fairer). Both will be reported.
