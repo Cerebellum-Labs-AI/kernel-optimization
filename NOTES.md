@@ -214,3 +214,6 @@ Retrain on Mini's own verified, faster-than-PyTorch samples **with their reasoni
 ### Infrastructure notes
 - The session container restarted twice mid-grading. Grading now uses detached Modal calls with a journal of call ids (`*.calls`), paid samples are committed under `artifacts/`, graded results under `results/`.
 - Modal cost per graded candidate: ~$0.006 on synthetic tasks, ~$0.012 on KernelBench.
+
+### Degenerate KernelBench L2 tasks (CPU check, `results/degenerate_L2.json`)
+Five Level 2 references give the same output (to 1e-5 relative) for different random inputs: L2_9, L2_36, L2_42, L2_80, L2_83. Checked at batch size 4 on CPU, so treat as "effectively constant", not proven for the full shapes. Excluding them barely moves fast_1@1: Claude 0.730 -> 0.721, untrained Mini 0.388 -> 0.376, code-only SFT 0.256 -> 0.257. Headline numbers keep all 100 tasks.
