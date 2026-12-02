@@ -29,8 +29,9 @@ ARITH = {
 
 
 class Gen:
-    def __init__(self, rng):
+    def __init__(self, rng, hard=False):
         self.r = rng
+        self.hard = hard
         self.init_args = []      # (name, value) - constructor arguments
         self.init_lines = []
         self.fwd = []
@@ -49,7 +50,75 @@ class Gen:
         return f"{s}{self.n}"
 
     # ---------------- heads ----------------
+    def head_hard(self):
+        """Heads sized and weighted like the hard end of the benchmark family: big convs
+        (often 3-D / transposed, strided) and large linear layers."""
+        r = self.r
+        kind = r.choices(["Conv2d", "Conv3d", "ConvTranspose2d", "ConvTranspose3d", "Gemm", "Matmul", "BMM", "None"],
+                         [22, 13, 12, 20, 17, 12, 2, 2])[0]
+        self.reduced = False
+        if kind.startswith("Conv"):
+            nd = int(kind[-2])
+            tr = "Transpose" in kind
+            if nd == 2:
+                b, cin, cout, sp = r.choice([(128, 3, 16, (32, 32)), (128, 16, 64, (128, 128)), (64, 8, 64, (256, 256)),
+                                             (128, 3, 64, (64, 64)), (32, 32, 128, (128, 128)), (16, 64, 128, (128, 128)),
+                                             (64, 16, 32, (224, 224))])
+                if tr and sp[0] > 128:
+                    sp = (64, 64)
+            else:
+                b, cin, cout, sp = r.choice([(128, 3, 16, (16, 32, 32)), (16, 8, 32, (16, 64, 64)), (8, 32, 64, (16, 32, 32)),
+                                             (16, 64, 128, (16, 32, 32)), (64, 3, 16, (32, 32, 32)), (16, 32, 64, (16, 32, 32))])
+                if tr and cout * b * sp[0] * sp[1] * sp[2] * 8 > 2 ** 29:
+                    b = max(4, b // 4)
+            ks = r.choice([3, 3, 3, 5] if nd == 2 else [3, 3, 3, 5 if not tr else 3])
+            a_in, a_out, a_k = self.arg("in_channels", cin), self.arg("out_channels", cout), self.arg("kernel_size", ks)
+            extra = ""
+            if tr:
+                stride = r.choice([1, 2, 2, 2])
+                pad = r.choice([0, 1])
+                a_s, a_p = self.arg("stride", stride), self.arg("padding", pad)
+                extra = f", stride={a_s}, padding={a_p}"
+                if stride == 2 and r.random() < 0.5:
+                    a_op = self.arg("output_padding", 1)
+                    extra += f", output_padding={a_op}"
+            elif r.random() < 0.5:
+                a_s, a_p = self.arg("stride", r.choice([1, 2])), self.arg("padding", r.choice([0, ks // 2]))
+                extra = f", stride={a_s}, padding={a_p}"
+            self.init_lines.append(f"self.{'conv_transpose' if tr else 'conv'} = nn.{kind}({a_in}, {a_out}, {a_k}{extra})")
+            self.fwd.append(f"x = self.{'conv_transpose' if tr else 'conv'}(x)")
+            self.shape = [b, cin] + list(sp)
+            self.channels, self.spatial = cout, nd
+        elif kind in ("Gemm", "Matmul"):
+            b, fin, fout = r.choice([(1024, 8192, 8192), (1024, 4096, 8192), (512, 8192, 4096), (2048, 2048, 4096),
+                                     (1024, 4096, 4096), (4096, 1024, 2048)])
+            a_in, a_out = self.arg("in_features", fin), self.arg("out_features", fout)
+            if kind == "Gemm":
+                self.init_lines.append(f"self.linear = nn.Linear({a_in}, {a_out})")
+                self.fwd.append("x = self.linear(x)")
+            else:
+                self.init_lines.append(f"self.weight = nn.Parameter(torch.randn({a_out}, {a_in}) * 0.02)")
+                self.fwd.append("x = torch.matmul(x, self.weight.T)")
+            self.shape = [b, fin]
+            self.channels, self.spatial = fout, 0
+        elif kind == "BMM":
+            b, n, m, k = r.choice([64, 128]), r.choice([256, 512]), r.choice([256, 512]), r.choice([256, 512])
+            a_m, a_k = self.arg("inner_dim", m), self.arg("out_dim", k)
+            self.init_lines.append(f"self.weight = nn.Parameter(torch.randn({a_m}, {a_k}) * 0.05)")
+            self.fwd.append("x = torch.bmm(x, self.weight.unsqueeze(0).expand(x.shape[0], -1, -1))")
+            self.shape = [b, n, m]
+            self.channels, self.spatial = None, 0
+            self.rank3 = True
+        else:
+            c = r.choice([32, 64])
+            self.shape = [r.choice([64, 128]), c, r.choice([128, 256]), r.choice([128, 256])]
+            self.channels, self.spatial = c, 2
+        if kind != "None":
+            self.ops.append(kind)
+
     def head(self):
+        if self.hard:
+            return self.head_hard()
         r = self.r
         kind = r.choices(["Conv2d", "Conv3d", "ConvTranspose2d", "ConvTranspose3d", "Conv1d", "Gemm",
                           "Matmul", "BMM", "None"], [14, 6, 6, 6, 5, 16, 10, 4, 33])[0]
@@ -115,8 +184,13 @@ class Gen:
     def tail(self):
         r = self.r
         choices = ["act"] * 6 + ["arith"] * 5
+        if self.hard:
+            choices = ["act"] * 5 + ["arith"] * 4
         if not self.reduced:
-            choices += ["norm"] * 2 + ["reduce"] * 2 + (["pool"] * 2 if self.spatial in (2, 3) else []) + ["bias", "residual"]
+            if self.hard:
+                choices += ["norm"] * 3 + ["reduce"] * 4 + (["pool"] * 5 if self.spatial in (2, 3) else []) + ["bias"] * 2 + ["residual"]
+            else:
+                choices += ["norm"] * 2 + ["reduce"] * 2 + (["pool"] * 2 if self.spatial in (2, 3) else []) + ["bias", "residual"]
         k = r.choice(choices)
         if k == "act":
             name = r.choice(list(ACTS))
@@ -192,6 +266,14 @@ class Gen:
         elif k == "reduce":
             name = r.choice(["Sum", "Mean", "Max", "Min", "LogSumExp", "Softmax", "LogSoftmax"])
             dim = r.choice([1, -1])
+            if self.hard and self.spatial in (2, 3) and name in ("Sum", "Mean") and r.random() < 0.5:
+                dims = list(range(2, 2 + self.spatial)) if r.random() < 0.6 else list(range(1, 2 + self.spatial))
+                kd = "True" if dims[0] == 2 else r.choice(["True", "False"])
+                self.fwd.append(f"x = torch.{name.lower()}(x, dim={dims}, keepdim={kd})")
+                self.reduced = True
+                self.channels = None
+                self.ops.append(name)
+                return
             kd = r.choice(["True", "True", "False"])
             e = {"Sum": f"torch.sum(x, dim={dim}, keepdim={kd})", "Mean": f"torch.mean(x, dim={dim}, keepdim={kd})",
                  "Max": f"torch.max(x, dim={dim}, keepdim={kd})[0]", "Min": f"torch.min(x, dim={dim}, keepdim={kd})[0]",
@@ -207,6 +289,8 @@ class Gen:
         r = self.r
         self.head()
         target = r.choice([1, 2, 2, 3, 3, 3, 4, 4, 5]) if self.ops else r.choice([2, 3, 3, 4, 5])
+        if self.hard:
+            target = r.choice([2, 3, 3, 4, 4, 5])
         guard = 0
         while len(self.ops) < target + (1 if self.ops and self.ops[0] in HEADS else 0) and guard < 30:
             self.tail()
@@ -253,19 +337,19 @@ def kernelbench_signatures():
     return sigs
 
 
-def generate(n, seed=0):
+def generate(n, seed=0, hard=False):
     rng = random.Random(seed)
     banned = kernelbench_signatures()
     seen, out = set(), []
     while len(out) < n:
-        t = Gen(rng).build()
+        t = Gen(rng, hard=hard).build()
         if not t:
             continue
         sig = tuple(o.lower() for o in t["ops"])
         if sig in banned or t["src"] in seen:
             continue
         seen.add(t["src"])
-        t["id"] = f"syn_{seed}_{len(out):05d}"
+        t["id"] = f"{'hard' if hard else 'syn'}_{seed}_{len(out):05d}"
         out.append(t)
     return out
 
@@ -274,5 +358,5 @@ if __name__ == "__main__":
     n, path = int(sys.argv[1]), sys.argv[2]
     seed = int(sys.argv[sys.argv.index("--seed") + 1]) if "--seed" in sys.argv else 0
     with open(path, "w") as f:
-        for t in generate(n, seed):
+        for t in generate(n, seed, hard="--hard" in sys.argv):
             f.write(json.dumps(t) + "\n")
