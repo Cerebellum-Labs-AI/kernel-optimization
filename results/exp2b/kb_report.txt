@@ -1,0 +1,36 @@
+runs/exp2b/graded_kb_best.jsonl
+{
+ "L2": {
+  "n_tasks": 100,
+  "samples": 800,
+  "tasks_seen": 100,
+  "k_max": 8,
+  "status": {
+   "ok": 489,
+   "runtime_error": 133,
+   "wrong_output": 125,
+   "no_code": 30,
+   "timeout": 11,
+   "static_reject": 10,
+   "shape_variant_fail": 2
+  },
+  "geomean_speedup_of_strict_correct": 1.1328444699285136,
+  "needs_review": 39,
+  "correct_strict@1": 0.61125,
+  "correct_hybrid@1": 0.61125,
+  "fast1@1": 0.4175,
+  "fast1_hybrid@1": 0.4175,
+  "correct_strict@2": 0.765357142857143,
+  "correct_hybrid@2": 0.765357142857143,
+  "fast1@2": 0.5553571428571429,
+  "fast1_hybrid@2": 0.5553571428571429,
+  "correct_strict@4": 0.8501428571428572,
+  "correct_hybrid@4": 0.8501428571428572,
+  "fast1@4": 0.6541428571428571,
+  "fast1_hybrid@4": 0.6541428571428571,
+  "correct_strict@8": 0.88,
+  "correct_hybrid@8": 0.88,
+  "fast1@8": 0.72,
+  "fast1_hybrid@8": 0.72
+ }
+}
