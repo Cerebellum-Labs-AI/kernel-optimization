@@ -62,7 +62,7 @@ def train(data, name, epochs, batch, lr, rank, max_len, seed=0):
         answer = f"```python\n{r['code']}\n```"
         content = ([{"type": "thinking", "thinking": r["thinking"]}, {"type": "text", "text": answer}]
                    if r.get("thinking") else answer)   # keep the model's own reasoning when we have it
-        msgs = build_messages(r["src"]) + [{"role": "assistant", "content": content}]
+        msgs = build_messages(r["src"]) + r.get("history", []) + [{"role": "assistant", "content": content}]
         mi, w = renderer.build_supervised_example(msgs, effort=THINK)
         if mi.length > max_len:
             continue
