@@ -1,0 +1,4 @@
+val_base {'k': 4, 'correct@1': 0.782, 'fast1@1': 0.464, 'fast1@4': 0.67, 'geomean_speedup': 1.077, 'mean_out_tok': 3302.157}
+val_ep1 {'k': 4, 'correct@1': 0.809, 'fast1@1': 0.466, 'fast1@4': 0.655, 'geomean_speedup': 1.109, 'mean_out_tok': 3133.13}
+val_ep2 {'k': 4, 'correct@1': 0.824, 'fast1@1': 0.492, 'fast1@4': 0.71, 'geomean_speedup': 1.084, 'mean_out_tok': 3259.039}
+val_ep3 {'k': 4, 'correct@1': 0.819, 'fast1@1': 0.486, 'fast1@4': 0.7, 'geomean_speedup': 1.121, 'mean_out_tok': 3296.566}
