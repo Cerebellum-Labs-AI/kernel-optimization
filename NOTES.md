@@ -11,6 +11,7 @@ Newest entries at the bottom. Every experiment has a cost estimate (approved bef
 | Exp 1: zero-shot baselines | done |
 | Exp 2: SFT data + first fine-tune (code-only targets) | done - **negative result** |
 | Exp 2b: retrain keeping the model's own reasoning | done - small gain (+0.03 fast_1@1 on L2) |
+| Exp 3: harder task set + test-time refinement | done - **refinement is a large gain** (0.39 -> 0.68 per chain on L2) |
 | Next step | to be agreed with the user |
 | RL / refinement / second benchmark | not started |
 
@@ -23,7 +24,8 @@ Newest entries at the bottom. Every experiment has a cost estimate (approved bef
 | 1b | Regrade after grader fixes | ~$5 (cap $10) | yes | Modal, see below |
 | 2 | Synthetic data + code-only fine-tune | ~$340 (cap $420) for 2 + 2b | yes | ~$170: Claude ~$68, Tinker ~$31, Modal ~$70 |
 | 2b | Retrain with reasoning | ~$90, inside Exp 2's budget | yes | ~$76: Tinker ~$36, Modal ~$40 |
-| | **Total to date** | | | **~$357**: Modal $172 billed, Tinker ~$101 and Claude ~$84 from token counts |
+| 3 | Harder tasks + test-time refinement | ~$82 (cap $110) | yes | ~$38: Tinker ~$11, Modal ~$27 |
+| | **Total to date** | | | **~$395**: Modal $199 billed, Tinker ~$112 and Claude ~$84 from token counts |
 
 Billing reconciliation, 2026-12-02 09:45 UTC:
 - **Modal** is billed: $61.53 on Dec 1 and $110.52 on Dec 2 for `kernel-grader`.
@@ -258,3 +260,56 @@ KernelBench Level 2 (100 tasks, k=8), all three models on the same grader:
 1. **Test-time refinement.** Give the model the grader's error or timing and let it revise for 1-2 turns. Over half of Mini's failures are runtime errors and wrong outputs, which feedback addresses directly. Needs no training, and produces repair trajectories that can be trained on later.
 2. **Harder training tasks + Claude as teacher with visible reasoning.** Generate tasks closer to L2's hard cases, keep those where Mini mostly fails, and have Claude write a short plan before the code so the targets carry reasoning.
 3. **More rounds of self-distillation / RL** on the current task distribution. Cheapest, but the +0.03 from round one suggests diminishing returns unless the tasks get harder.
+
+## 2026-12-02 - Exp 3: harder task set and test-time refinement
+
+### Harder generator (`kopt/synth.py --hard`)
+Heads weighted to 2-D/3-D and transposed convs (strided, with output padding) and large linear layers, sized like the hard end of Level 2; chains of 3-6 ops with more pooling, norms and reductions (including spatial sums/means); almost no head-less tasks. Same KernelBench signature exclusion. `kopt/validate_tasks.py` filters tasks on CPU.
+
+Calibration with untrained Mini (200 tasks, k=4, `tasks/hard/val.jsonl`, now the hard held-out set):
+
+| | Easy synthetic | Hard set | KernelBench L2 |
+|---|---|---|---|
+| correct@1 | 0.782 | 0.685 | 0.576 |
+| fast_1@1 | 0.464 | **0.383** | **0.388** |
+| best-of-4 | 0.670 | 0.585 | 0.628 |
+| avg output tokens | 3,302 | 6,227 | 6,469 |
+
+One round was enough. Per-head fast_1 is close for 3-D transposed convs (0.22 vs 0.20), matmul and linear; the hard set is harder than L2 on 3-D convs (0.10 vs 0.20) and 2-D convs (0.24 vs 0.38), and easier on 2-D transposed convs (0.36 vs 0.11).
+
+### Refinement (`kopt/refine.py`)
+A chain = first attempt, then up to 2 revisions. Each revision sees the task, the model's previous code (not its reasoning) and the grader's verdict: error text, mismatch size, or measured time against PyTorch. A chain stops once it is strict-correct and > 1.02x. No reference values are shown. Feedback wording was written once, tried on the hard held-out set, and frozen before the single KernelBench run.
+
+Hard held-out set, untrained Mini, 4 chains/task:
+
+| | chain fast_1 | chain correct | attempts/chain |
+|---|---|---|---|
+| 1 turn | 0.383 | 0.685 | 1.00 |
+| <= 2 turns | 0.583 | 0.889 | 1.62 |
+| <= 3 turns | 0.686 | 0.922 | 2.04 |
+
+Independent best-of-2/3/4 on the same tasks: 0.508 / 0.560 / 0.585. One-revision fix rates: correct-but-slow 38%, runtime error 34%, wrong output 26%, timeout 7%, shape-variant failure 0 of 8.
+
+**KernelBench Level 2 (100 tasks, 8 chains/task, strict fast_1 > 1.0x):**
+
+| Model | turns | chain fast_1 | chain correct | attempts/chain | any of 2 chains | any of 4 | any of 8 |
+|---|---|---|---|---|---|---|---|
+| Untrained Mini | 1 | 0.388 | 0.576 | 1.00 | 0.526 | 0.628 | 0.680 |
+| Untrained Mini | <= 2 | 0.561 | 0.785 | 1.61 | 0.669 | 0.738 | 0.790 |
+| Untrained Mini | <= 3 | **0.677** | 0.850 | 2.05 | 0.761 | 0.815 | **0.850** |
+| With-reasoning SFT | 1 | 0.417 | 0.611 | 1.00 | 0.555 | 0.654 | 0.720 |
+| With-reasoning SFT | <= 2 | 0.604 | 0.802 | 1.59 | 0.707 | 0.767 | 0.810 |
+| With-reasoning SFT | <= 3 | **0.698** | 0.854 | 1.99 | 0.775 | 0.821 | 0.840 |
+| Claude Opus 5.5, single shot | 1 | 0.730 | 0.855 | 1.00 | 0.840 | | |
+
+### Reading
+- **Refinement is the first large gain in this project.** One chain of untrained Mini goes from 0.388 to 0.677 using 2.05 attempts on average. Paired over tasks: +0.29, 95% bootstrap interval [0.25, 0.34].
+- **It beats sampling more.** Independent best-of-2 is 0.526 and best-of-3 is 0.591; one 3-turn chain (2.05 attempts) reaches 0.677, about what 8 independent samples reach (0.680).
+- **With 8 chains, untrained Mini reaches 0.85**, level with Claude's best-of-2 (0.84), using about 16 attempts per task.
+- **The fine-tune adds little on top**: +0.02 at 3 turns, interval [-0.001, 0.043]. With 8 chains it is no better (0.84 vs 0.85).
+- The hard held-out set predicted the L2 result closely (0.686 vs 0.677 at 3 turns), so it is a good development set.
+- Speedups > 3x among revised kernels: 85 kernels on 31 tasks; 27 of those tasks already had > 3x kernels reviewed in Exp 1. Four tasks are new at 3-7x (L2_24, L2_27, L2_31, L2_46) and were **not** hand-reviewed.
+- Claude was not given refinement turns, so "level with Claude" compares Mini with feedback against Claude without it.
+
+### Cost
+Tinker ~$11 (1,600 calibration samples + 2,465 revisions). Modal ~$27 (today's bill $137.29 minus $110.52 at the end of Exp 2b). Hard tasks grade in ~10 s each, so my $0.010/candidate assumption was high; skipping calibration round 2 and the second pilot saved the rest.
