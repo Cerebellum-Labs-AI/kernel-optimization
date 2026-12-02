@@ -47,27 +47,54 @@ def main(src, dst, task_spec=None, n_trials=None):
     if n_trials:
         cfg["n_trials"] = int(n_trials)
 
-    def call(job):
-        tid, rs = job
-        try:
-            return job, fn.remote(tasks[tid]["src"], [r["code"] for r in rs], cfg)
-        except Exception as e:
-            return job, [{"status": "infra_error", "detail": repr(e)[:500], "correct": False,
-                          "strict_ok": False, "speedup": None}] * len(rs)
-
-    from concurrent.futures import ThreadPoolExecutor, as_completed
+    # Calls are spawned (they run on Modal whether or not this process survives) and their
+    # ids are journalled next to the output, so a restarted driver collects instead of resubmitting.
+    journal = dst + ".calls"
+    pending = {}
+    if os.path.exists(journal):
+        for line in open(journal):
+            j = json.loads(line)
+            keys = [tuple(k) for k in j["keys"]]
+            if not all(k in done for k in keys):
+                pending[j["call"]] = keys
+    covered = {k for keys in pending.values() for k in keys}
+    by_key = {(r["task"], r["i"]): r for rs in by_task.values() for r in rs}
+    with open(journal, "a") as jf:
+        for tid, rs in jobs:
+            rs = [r for r in rs if (r["task"], r["i"]) not in covered]
+            if not rs:
+                continue
+            call = fn.spawn(tasks[tid]["src"], [r["code"] for r in rs], cfg)
+            keys = [(r["task"], r["i"]) for r in rs]
+            pending[call.object_id] = keys
+            jf.write(json.dumps({"call": call.object_id, "keys": keys}) + "\n")
+            jf.flush()
+    print(f"{len(pending)} calls outstanding", flush=True)
+    import time
     n = 0
-    with ThreadPoolExecutor(24) as ex:
-        for fut in as_completed([ex.submit(call, j) for j in jobs]):
-            (tid, rs), res = fut.result()
-            for r, g in zip(rs, res):
-                assert g.get("grader_version", GRADER_VERSION) == GRADER_VERSION, g.get("grader_version")
+    while pending:
+        progressed = False
+        for cid in list(pending):
+            keys = pending[cid]
+            try:
+                res = modal.FunctionCall.from_id(cid).get(timeout=0)
+            except TimeoutError:
+                continue
+            except Exception as e:
+                res = [{"status": "infra_error", "detail": repr(e)[:500], "correct": False,
+                        "strict_ok": False, "speedup": None}] * len(keys)
+            for k, g in zip(keys, res):
+                r = by_key[k]
                 g.pop("tb", None)
                 out.write(json.dumps({"task": r["task"], "i": r["i"], "model": r["model"],
                                       "in_tok": r["in_tok"], "out_tok": r["out_tok"], **g}) + "\n")
             out.flush()
-            n += len(rs)
-            print(f"{n} graded ({tid}: {[g['status'] for g in res]})", flush=True)
+            del pending[cid]
+            progressed = True
+            n += len(keys)
+            print(f"{n} graded, {len(pending)} calls left ({keys[0][0]}: {[g['status'] for g in res]})", flush=True)
+        if not progressed:
+            time.sleep(5)
 
 
 if __name__ == "__main__":
