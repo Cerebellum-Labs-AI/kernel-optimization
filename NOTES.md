@@ -10,7 +10,8 @@ Newest entries at the bottom. Every experiment has a cost estimate (approved bef
 | Exp 0: grader validated on GPU (cheat suite 20/20, L4, grader g6) | done |
 | Exp 1: zero-shot baselines | done |
 | Exp 2: SFT data + first fine-tune (code-only targets) | done - **negative result** |
-| Exp 2b: retrain keeping the model's own reasoning | proposed, waiting for go-ahead |
+| Exp 2b: retrain keeping the model's own reasoning | done - small gain (+0.03 fast_1@1 on L2) |
+| Next step | to be agreed with the user |
 | RL / refinement / second benchmark | not started |
 
 ## Cost ledger
@@ -20,8 +21,14 @@ Newest entries at the bottom. Every experiment has a cost estimate (approved bef
 | 0 | Grader validation on Modal | ~$8 (cap $15) | yes | Modal, see below |
 | 1 | Zero-shot baselines | ~$95 (cap $150) | yes | Tinker ~$34 + Claude $15.39 + Modal, see below |
 | 1b | Regrade after grader fixes | ~$5 (cap $10) | yes | Modal, see below |
-| 2 | Synthetic data + first fine-tune | ~$340 (cap $420) | yes | ~$170 so far: Claude ~$68, Tinker ~$31, Modal ~$70 |
-| | **Total to date** | | | **~$280** (Modal $131 billed; rest from token counts) |
+| 2 | Synthetic data + code-only fine-tune | ~$340 (cap $420) for 2 + 2b | yes | ~$170: Claude ~$68, Tinker ~$31, Modal ~$70 |
+| 2b | Retrain with reasoning | ~$90, inside Exp 2's budget | yes | ~$76: Tinker ~$36, Modal ~$40 |
+| | **Total to date** | | | **~$357**: Modal $172 billed, Tinker ~$101 and Claude ~$84 from token counts |
+
+Billing reconciliation, 2026-12-02 09:45 UTC:
+- **Modal** is billed: $61.53 on Dec 1 and $110.52 on Dec 2 for `kernel-grader`.
+- **Tinker**'s usage report now reaches 04:00 UTC Dec 2 but is org-wide and incomplete: it includes usage that is not from this project (Kimi sampling, Inkling 2 Small training) and shows no Qwen sampling at all yet. It lists $33.72 of Inkling 2 Mini *training* by 04:00, against the $8.40 I computed for my one training run by then. Either someone else trained Mini in the org, or training is billed differently from my assumption (tokens x epochs x $0.75/M). **Unresolved - needs a look at the Tinker console.**
+- **Claude** cannot be read with this key; still token counts x list price.
 
 Actuals, as of 2026-12-01 22:56 UTC:
 - **Modal: $59.90 billed** for the `kernel-grader` app (Exp 0 + 1 + 1b together; the bill is per app per day, so the split is not separable). My estimate for the three was ~$53. Two runs were wasted (a stalled reference pass, and a first grading pass that crawled behind 5-minute timeouts).
@@ -217,3 +224,37 @@ Retrain on Mini's own verified, faster-than-PyTorch samples **with their reasoni
 
 ### Degenerate KernelBench L2 tasks (CPU check, `results/degenerate_L2.json`)
 Five Level 2 references give the same output (to 1e-5 relative) for different random inputs: L2_9, L2_36, L2_42, L2_80, L2_83. Checked at batch size 4 on CPU, so treat as "effectively constant", not proven for the full shapes. Excluding them barely moves fast_1@1: Claude 0.730 -> 0.721, untrained Mini 0.388 -> 0.376, code-only SFT 0.256 -> 0.257. Headline numbers keep all 100 tasks.
+
+## 2026-12-02 - Exp 2b: retrain keeping the model's own reasoning - small gain
+
+Change from Exp 2: targets are Inkling 2 Mini's own verified, faster-than-PyTorch samples **including their reasoning** (self-distillation). Claude's solutions are not used (no visible reasoning). Resampled the 2,200 train tasks x 4 with reasoning stored: 81.9% strict-correct, 47.7% also faster. Training set: 1,460 examples (fastest verified per task, speedup > 1.02x), 6.33M tokens/epoch, 3 epochs, same hyperparameters. NLL ~0.22 -> ~0.21 (reasoning is much less predictable than code).
+
+Held-out synthetic tasks (200 tasks, k=4):
+
+| Model | correct@1 | fast_1@1 | best-of-4 | avg output tokens |
+|---|---|---|---|---|
+| Untrained | 0.782 | 0.464 | 0.670 | 3,302 |
+| Epoch 1 | 0.809 | 0.466 | 0.655 | 3,133 |
+| Epoch 2 (selected) | 0.824 | **0.492** | 0.710 | 3,259 |
+| Epoch 3 | 0.819 | 0.486 | 0.700 | 3,297 |
+
+KernelBench Level 2 (100 tasks, k=8), all three models on the same grader:
+
+| Model | correct@1 | fast_1@1 | @2 | @4 | @8 | geomean speedup | avg output tokens |
+|---|---|---|---|---|---|---|---|
+| Untrained Inkling 2 Mini | 0.576 | 0.388 | 0.526 | 0.628 | 0.680 | 1.14x | 6,469 |
+| Code-only SFT (Exp 2) | 0.339 | 0.256 | 0.341 | 0.423 | 0.500 | 1.38x | 1,595 |
+| **With-reasoning SFT (Exp 2b)** | 0.611 | **0.417** | 0.555 | 0.654 | **0.720** | 1.13x | 6,402 |
+| Claude Opus 5.5 (k=2) | 0.855 | 0.730 | 0.840 | | | 2.86x | |
+
+### Reading
+- **Keeping the reasoning fixed the regression** and gives a small gain: fast_1@1 0.388 -> 0.417, best-of-8 0.680 -> 0.720. Paired over the 100 tasks the difference is +0.030 with a 95% bootstrap interval of [0.00, 0.06]; 30 tasks improved, 22 got worse. Real but marginal, and nowhere near the "2x base" target.
+- **It does not beat best-of-k**: trained @1 (0.417) is below untrained @2 (0.526). At equal sample count it is ahead by ~0.03 at every k.
+- Unlike the code-only run, the speed of correct kernels did not improve (1.13x vs 1.14x). Self-distillation mostly bought correctness.
+- Why so little: the training tasks are too easy for this model. Untrained Mini already solves 82% of them, so its own successes carry little new information. The hard part of L2 (transposed 3-D convs with pooling, where Mini fails and Claude succeeds) is under-represented.
+- 39 strict kernels exceed 3x in this run; not hand-reviewed beyond the task-level review done in Exp 1.
+
+### Options for the next step (not started; each needs its own estimate and approval)
+1. **Test-time refinement.** Give the model the grader's error or timing and let it revise for 1-2 turns. Over half of Mini's failures are runtime errors and wrong outputs, which feedback addresses directly. Needs no training, and produces repair trajectories that can be trained on later.
+2. **Harder training tasks + Claude as teacher with visible reasoning.** Generate tasks closer to L2's hard cases, keep those where Mini mostly fails, and have Claude write a short plan before the code so the targets carry reasoning.
+3. **More rounds of self-distillation / RL** on the current task distribution. Cheapest, but the +0.03 from round one suggests diminishing returns unless the tasks get harder.
