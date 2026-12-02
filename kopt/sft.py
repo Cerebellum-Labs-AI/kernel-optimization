@@ -17,26 +17,32 @@ MODEL = "thinkingmachines/Inkling-2-Mini"
 THINK = 0.3
 
 
-def build(tasks_path, out, pairs, min_speedup=0.0, per_task=1):
+def build(tasks_path, out, pairs, min_speedup=0.0, per_task=1, require_thinking=False):
     tasks = {t["id"]: t for t in map(json.loads, open(tasks_path))}
     best = {}
     for pair in pairs:
         g_path, s_path = pair.split(":")
-        code = {(r["task"], r["i"]): r["code"] for r in map(json.loads, open(s_path))}
+        code, think = {}, {}
+        for r in map(json.loads, open(s_path)):
+            code[(r["task"], r["i"])] = r["code"]
+            think[(r["task"], r["i"])] = r.get("thinking", "")
         for g in map(json.loads, open(g_path)):
             if g["status"] != "ok" or g["speedup"] < min_speedup or g["task"] not in tasks:
                 continue
-            best.setdefault(g["task"], []).append((g["speedup"], g["model"], code[(g["task"], g["i"])]))
+            if require_thinking and not think[(g["task"], g["i"])].strip():
+                continue
+            best.setdefault(g["task"], []).append((g["speedup"], g["model"], code[(g["task"], g["i"])],
+                                                   think[(g["task"], g["i"])]))
     n = 0
     with open(out, "w") as f:
         for tid, cands in best.items():
             seen = set()
-            for sp, model, c in sorted(cands, key=lambda x: -x[0]):
+            for sp, model, c, th in sorted(cands, key=lambda x: -x[0]):
                 if c in seen or len(seen) >= per_task:
                     continue
                 seen.add(c)
                 f.write(json.dumps({"task": tid, "speedup": sp, "source": model,
-                                    "src": tasks[tid]["src"], "code": c.strip()}) + "\n")
+                                    "src": tasks[tid]["src"], "code": c.strip(), "thinking": th}) + "\n")
                 n += 1
     print(f"{n} examples over {len(best)} tasks -> {out}")
 
@@ -52,7 +58,10 @@ def train(data, name, epochs, batch, lr, rank, max_len, seed=0):
     renderer = renderers.get_renderer(model_info.get_recommended_renderer_name(MODEL), tok, model_name=MODEL)
     datums, ntok = [], 0
     for r in rows:
-        msgs = build_messages(r["src"]) + [{"role": "assistant", "content": f"```python\n{r['code']}\n```"}]
+        answer = f"```python\n{r['code']}\n```"
+        content = ([{"type": "thinking", "thinking": r["thinking"]}, {"type": "text", "text": answer}]
+                   if r.get("thinking") else answer)   # keep the model's own reasoning when we have it
+        msgs = build_messages(r["src"]) + [{"role": "assistant", "content": content}]
         mi, w = renderer.build_supervised_example(msgs, effort=THINK)
         if mi.length > max_len:
             continue
@@ -94,12 +103,13 @@ if __name__ == "__main__":
     b = sub.add_parser("build")
     b.add_argument("tasks"); b.add_argument("out"); b.add_argument("pairs", nargs="+")
     b.add_argument("--min-speedup", type=float, default=0.0); b.add_argument("--per-task", type=int, default=1)
+    b.add_argument("--require-thinking", action="store_true")
     t = sub.add_parser("train")
     t.add_argument("data"); t.add_argument("--name", required=True); t.add_argument("--epochs", type=int, default=3)
     t.add_argument("--batch", type=int, default=16); t.add_argument("--lr", type=float, default=3e-4)
     t.add_argument("--rank", type=int, default=32); t.add_argument("--max-len", type=int, default=12000)
     a = ap.parse_args()
     if a.cmd == "build":
-        build(a.tasks, a.out, a.pairs, a.min_speedup, a.per_task)
+        build(a.tasks, a.out, a.pairs, a.min_speedup, a.per_task, a.require_thinking)
     else:
         train(a.data, a.name, a.epochs, a.batch, a.lr, a.rank, a.max_len)

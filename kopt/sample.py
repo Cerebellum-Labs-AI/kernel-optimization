@@ -55,7 +55,10 @@ def sample_tinker(model, tasks, k, out, max_tokens, temperature, model_path=None
         for i, seq in zip(need, resp.sequences):
             msg, _ = renderer.parse_response(seq.tokens)
             text = renderers.get_text_content(msg)
-            rows.append({"task": t["id"], "i": i, "model": model_path or model, "text": text,
+            content = msg.get("content")
+            thinking = "".join(p.get("thinking", "") for p in content if isinstance(p, dict)
+                               and p.get("type") == "thinking") if isinstance(content, list) else ""
+            rows.append({"task": t["id"], "i": i, "model": model_path or model, "text": text, "thinking": thinking,
                          "code": extract_code(text), "in_tok": prompt.length, "out_tok": len(seq.tokens),
                          "stop": str(seq.stop_reason)})
         return rows
