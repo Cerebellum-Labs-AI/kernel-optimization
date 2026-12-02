@@ -1,6 +1,8 @@
 #!/bin/bash
 # Exp 4 data: first attempts + refinement chains on hard training tasks. Resumable; re-run after any interruption.
 set -u
+# Training data is graded against the stricter TF32-enabled reference (see NOTES.md, 2026-12-02).
+export KG_REF_TF32=1
 cd "$(dirname "$0")/.."
 R=runs/exp4/train; A=artifacts/exp4; O=results/exp4; M=thinkingmachines/Inkling-2-Mini
 mkdir -p $R $A $O

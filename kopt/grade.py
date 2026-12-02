@@ -46,6 +46,8 @@ def main(src, dst, task_spec=None, n_trials=None):
     cfg = {"first_call_timeout": 120.0, "call_timeout_min": 6.0, "call_timeout_factor": 40.0}
     if n_trials:
         cfg["n_trials"] = int(n_trials)
+    if os.environ.get("KG_REF_TF32") == "1":   # grade against a PyTorch reference that may use TF32 for matmul
+        cfg["ref_tf32"] = True
 
     # Calls are spawned (they run on Modal whether or not this process survives) and their
     # ids are journalled next to the output, so a restarted driver collects instead of resubmitting.
