@@ -8,6 +8,7 @@ The training target is the code alone (no reasoning), in the same prompt used at
 """
 import argparse
 import json
+import os
 import random
 import time
 
@@ -69,30 +70,41 @@ def train(data, name, epochs, batch, lr, rank, max_len, seed=0):
         ntok += mi.length
     print(f"{len(datums)} examples, {ntok / 1e6:.2f}M tokens per epoch", flush=True)
     sc = tinker.ServiceClient()
-    tc = sc.create_lora_training_client(base_model=MODEL, rank=rank, seed=seed,
-                                        user_metadata={"exp": name}).result()
-    rng = random.Random(seed)
-    steps_total = epochs * (len(datums) // batch)
-    step, log = 0, open(f"runs/{name}_train.jsonl", "a")
-    ckpts = []
-    for ep in range(epochs):
-        rng.shuffle(datums)
-        for i in range(0, len(datums) - batch + 1, batch):
+    # Resumable at epoch granularity: a restarted run reloads weights + optimizer from the last saved state.
+    prog_path = f"runs/{name}_progress.json"
+    prog = json.load(open(prog_path)) if os.path.exists(prog_path) else {"epochs_done": 0, "state": None, "ckpts": []}
+    if prog["state"]:
+        tc = sc.create_training_client_from_state_with_optimizer(prog["state"]).result()
+    else:
+        tc = sc.create_lora_training_client(base_model=MODEL, rank=rank, seed=seed,
+                                            user_metadata={"exp": name}).result()
+    per_epoch = len(datums) // batch
+    steps_total = epochs * per_epoch
+    log = open(f"runs/{name}_train.jsonl", "a")
+    ckpts = prog["ckpts"]
+    for ep in range(prog["epochs_done"], epochs):
+        order = list(range(len(datums)))
+        random.Random(seed * 1000 + ep).shuffle(order)
+        step = ep * per_epoch
+        for i in range(0, len(order) - batch + 1, batch):
+            chunk = [datums[j] for j in order[i:i + batch]]
             cur_lr = lr * max(0.05, 1 - step / steps_total)
-            fb = tc.forward_backward(datums[i:i + batch], "cross_entropy")
+            fb = tc.forward_backward(chunk, "cross_entropy")
             opt = tc.optim_step(adam_params=tinker.AdamParams(learning_rate=cur_lr))
             out = fb.result()
             opt.result()
-            w = sum(float(sum(d.loss_fn_inputs["weights"].data)) for d in datums[i:i + batch])
-            nll = sum(o["elementwise_loss"].data and sum(o["elementwise_loss"].data) or 0 for o in out.loss_fn_outputs) / max(w, 1)
+            w = sum(float(sum(d.loss_fn_inputs["weights"].data)) for d in chunk)
+            nll = sum(sum(o["elementwise_loss"].data) for o in out.loss_fn_outputs) / max(w, 1)
             step += 1
             log.write(json.dumps({"step": step, "epoch": ep, "lr": cur_lr, "nll": nll, "t": time.time()}) + "\n")
             log.flush()
             if step % 10 == 0:
                 print(f"step {step}/{steps_total} nll {nll:.4f}", flush=True)
-        path = tc.save_weights_for_sampler(name=f"{name}-ep{ep + 1}").result().path
-        ckpts.append(path)
-        print("checkpoint", path, flush=True)
+        ckpts.append(tc.save_weights_for_sampler(name=f"{name}-ep{ep + 1}").result().path)
+        state = tc.save_state(name=f"{name}-state-ep{ep + 1}").result().path
+        prog = {"epochs_done": ep + 1, "state": state, "ckpts": ckpts}
+        json.dump(prog, open(prog_path, "w"))
+        print("checkpoint", ckpts[-1], flush=True)
     json.dump({"checkpoints": ckpts, "examples": len(datums), "tokens_per_epoch": ntok, "epochs": epochs,
                "lr": lr, "rank": rank, "batch": batch}, open(f"runs/{name}_ckpts.json", "w"), indent=1)
 
