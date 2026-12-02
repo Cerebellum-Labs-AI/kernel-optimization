@@ -1,0 +1,1 @@
+{"task": "syn_20261201_00168", "i": 0, "model": "thinkingmachines/Inkling-2-Mini", "in_tok": 1162, "out_tok": 16384, "status": "no_code", "correct": false, "strict_ok": false, "speedup": null, "detail": "truncated"}
