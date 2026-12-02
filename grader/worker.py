@@ -34,6 +34,12 @@ sys.stdout = sys.stderr
 import torch  # noqa: E402
 from torch.utils._python_dispatch import TorchDispatchMode  # noqa: E402
 
+if ROLE == "ref" and os.environ.get("KG_REF_TF32") == "1":
+    # Optional: let the PyTorch reference use TF32 tensor cores for matmul, as Triton's tl.dot does by
+    # default. PyTorch enables TF32 for cuDNN convolutions by default but NOT for matmul / linear.
+    torch.backends.cuda.matmul.allow_tf32 = True
+    torch.backends.cudnn.allow_tf32 = True
+
 try:  # dynamo wraps torch.manual_seed when first imported; do it before taking sentinels
     import torch._dynamo  # noqa: F401
 except Exception:

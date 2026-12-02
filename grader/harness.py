@@ -26,7 +26,7 @@ from dataclasses import dataclass, asdict
 
 from .static_check import static_check
 
-GRADER_VERSION = "g6"   # bump on any behaviour change; results carry it
+GRADER_VERSION = "g7"   # bump on any behaviour change; results carry it
 
 WORKER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "worker.py")
 
@@ -54,6 +54,7 @@ class Config:
     review_speedup: float = 3.0
     device: str = "cuda"
     require_triton: bool = True
+    ref_tf32: bool = False          # reference matmul may use TF32 (see worker.py)
 
 
 class WorkerDied(Exception):
@@ -64,7 +65,7 @@ class Proc:
     def __init__(self, role, task_path, cand_path, cfg: Config, workdir):
         env = dict(os.environ, KG_DEVICE=cfg.device,
                    KG_REQUIRE_TRITON="1" if cfg.require_triton else "0",
-                   PYTHONUNBUFFERED="1")
+                   PYTHONUNBUFFERED="1", KG_REF_TF32="1" if cfg.ref_tf32 else "0")
         self.errpath = os.path.join(workdir, f"{role}_{time.time_ns()}.stderr")
         self.errf = open(self.errpath, "wb")
         args = [sys.executable, "-u", WORKER, role, task_path] + ([cand_path] if cand_path else [])
