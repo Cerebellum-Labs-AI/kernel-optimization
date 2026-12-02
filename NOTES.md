@@ -9,7 +9,8 @@ Newest entries at the bottom. Every experiment has a cost estimate (approved bef
 | Access check (Tinker, Claude API, Modal, HF) | done |
 | Exp 0: grader validated on GPU (cheat suite 20/20, L4, grader g6) | done |
 | Exp 1: zero-shot baselines | done |
-| Exp 2: SFT data + first fine-tune | proposed, waiting for cost approval |
+| Exp 2: SFT data + first fine-tune (code-only targets) | done - **negative result** |
+| Exp 2b: retrain keeping the model's own reasoning | proposed, waiting for go-ahead |
 | RL / refinement / second benchmark | not started |
 
 ## Cost ledger
@@ -19,7 +20,8 @@ Newest entries at the bottom. Every experiment has a cost estimate (approved bef
 | 0 | Grader validation on Modal | ~$8 (cap $15) | yes | Modal, see below |
 | 1 | Zero-shot baselines | ~$95 (cap $150) | yes | Tinker ~$34 + Claude $15.39 + Modal, see below |
 | 1b | Regrade after grader fixes | ~$5 (cap $10) | yes | Modal, see below |
-| | **Total to date** | $108 | | **~$109** |
+| 2 | Synthetic data + first fine-tune | ~$340 (cap $420) | yes | ~$170 so far: Claude ~$68, Tinker ~$31, Modal ~$70 |
+| | **Total to date** | | | **~$280** (Modal $131 billed; rest from token counts) |
 
 Actuals, as of 2026-12-01 22:56 UTC:
 - **Modal: $59.90 billed** for the `kernel-grader` app (Exp 0 + 1 + 1b together; the bill is per app per day, so the split is not separable). My estimate for the three was ~$53. Two runs were wasted (a stalled reference pass, and a first grading pass that crawled behind 5-minute timeouts).
@@ -161,3 +163,54 @@ Not every >3x kernel was read (only one per task for the largest 9). The remaini
 
 ### Decision
 Base model: **Inkling 2 Mini at thinking effort 0.3.** Teacher: **Claude Opus 5.5.** Qwen3.5 would give an easy "from zero" jump but is a much weaker and pricier starting point.
+
+## 2026-12-02 - Exp 2: first fine-tune of Inkling 2 Mini (code-only SFT) - negative result
+
+Approved: base model Inkling 2 Mini (effort 0.3); leave slower-than-PyTorch solutions out of the training set.
+
+### Data
+- `kopt/synth.py`, seed 20261201: 2,400 synthetic tasks that run on CPU and whose output depends on the input; 2,200 train / 200 held out (`tasks/synth/`). Op chains matching any KernelBench L1/L2 name signature are excluded.
+- Candidates on the 2,200 train tasks: 1 Claude Opus 5.5 sample each (2,200) and 4 Inkling 2 Mini samples each (8,800). Graded with 5 timed trials.
+
+| Source | Strict-correct | Also faster than PyTorch |
+|---|---|---|
+| Claude Opus 5.5 (2,200) | 96.3% | 55.5% |
+| Inkling 2 Mini (8,800) | ~81% | ~50% |
+
+- Training set: fastest verified solution per task with speedup > 1.02x. **1,648 examples** (1,171 from Mini's own samples, 477 from Claude). Median speedup 1.53x. Target = code only, no reasoning.
+- The synthetic tasks are easier than KernelBench L2: untrained Mini is 78% correct on them against 58% on L2.
+
+### Training
+LoRA rank 32, batch 16, lr 3e-4 linear decay, 3 epochs, 3.74M tokens/epoch (~$8.40). Mean NLL per epoch: 0.094, 0.073, 0.062. Checkpoints in `results/exp2/exp2_sft_ckpts.json`.
+
+### Results
+
+Held-out synthetic tasks (200 tasks, k=4):
+
+| Model | correct@1 | fast_1@1 | fast_1 best-of-4 | geomean speedup | avg output tokens |
+|---|---|---|---|---|---|
+| Untrained | 0.782 | **0.464** | 0.670 | 1.08x | 3,302 |
+| Epoch 1 | 0.475 | 0.280 | 0.475 | 1.16x | 1,030 |
+| Epoch 2 | 0.606 | 0.394 | 0.620 | 1.28x | 1,085 |
+| Epoch 3 | 0.645 | 0.403 | 0.615 | 1.17x | 1,009 |
+
+KernelBench Level 2 (100 tasks, k=8), epoch 3 checkpoint:
+
+| Model | correct@1 | fast_1@1 | @2 | @4 | @8 | geomean speedup | avg output tokens |
+|---|---|---|---|---|---|---|---|
+| Untrained | 0.576 | **0.388** | 0.526 | 0.628 | 0.680 | 1.14x | 6,469 |
+| Code-only SFT | 0.339 | 0.256 | 0.341 | 0.423 | 0.500 | 1.38x | 1,595 |
+
+### Reading
+- **Per sample, the fine-tune is worse everywhere.** fast_1@1 on L2 fell from 0.388 to 0.256.
+- **Cause (hypothesis, strongly suggested by the token counts):** targets had no reasoning, so the model learned to skip its thinking phase. Output per sample fell ~4x and correctness fell with it (L2 0.576 -> 0.339). The held-out task set told the same story, so it did its job as a selection signal.
+- When it is correct, its kernels are faster (1.38x vs 1.14x geomean on L2). The "write fused, fast kernels" part transferred; the "get it right" part broke.
+- At equal output tokens it is roughly a wash (4 SFT samples ~ 1 base sample in tokens: 0.423 vs 0.388), but grading cost per candidate dominates token cost, so per-sample quality is what matters.
+- I should have caught this before spending: the stored samples kept only the final code, so the reasoning was never available as a target. The sampler now stores it (`thinking` field) and `kopt.sft` can train on reasoning + code.
+
+### Next (Exp 2b, proposed)
+Retrain on Mini's own verified, faster-than-PyTorch samples **with their reasoning** (self-distillation / filtered behaviour cloning). Needs a resample of the train tasks because the earlier reasoning was not kept. ~$90, inside the Exp 2 budget.
+
+### Infrastructure notes
+- The session container restarted twice mid-grading. Grading now uses detached Modal calls with a journal of call ids (`*.calls`), paid samples are committed under `artifacts/`, graded results under `results/`.
+- Modal cost per graded candidate: ~$0.006 on synthetic tasks, ~$0.012 on KernelBench.
