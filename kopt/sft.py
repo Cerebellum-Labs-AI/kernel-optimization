@@ -48,7 +48,7 @@ def build(tasks_path, out, pairs, min_speedup=0.0, per_task=1, require_thinking=
     print(f"{n} examples over {len(best)} tasks -> {out}")
 
 
-def train(data, name, epochs, batch, lr, rank, max_len, seed=0):
+def train(data, name, epochs, batch, lr, rank, max_len, seed=0, val=None):
     import tinker
     from tinker_cookbook import model_info, renderers
     from tinker_cookbook.supervised.common import datum_from_model_input_weights
@@ -57,17 +57,22 @@ def train(data, name, epochs, batch, lr, rank, max_len, seed=0):
     rows = [json.loads(l) for l in open(data)]
     tok = get_tokenizer(MODEL)
     renderer = renderers.get_renderer(model_info.get_recommended_renderer_name(MODEL), tok, model_name=MODEL)
-    datums, ntok = [], 0
-    for r in rows:
-        answer = f"```python\n{r['code']}\n```"
-        content = ([{"type": "thinking", "thinking": r["thinking"]}, {"type": "text", "text": answer}]
-                   if r.get("thinking") else answer)   # keep the model's own reasoning when we have it
-        msgs = build_messages(r["src"]) + r.get("history", []) + [{"role": "assistant", "content": content}]
-        mi, w = renderer.build_supervised_example(msgs, effort=THINK)
-        if mi.length > max_len:
-            continue
-        datums.append(datum_from_model_input_weights(mi, w, max_len))
-        ntok += mi.length
+    def to_datums(rows):
+      datums, ntok = [], 0
+      for r in rows:
+          answer = f"```python\n{r['code']}\n```"
+          content = ([{"type": "thinking", "thinking": r["thinking"]}, {"type": "text", "text": answer}]
+                     if r.get("thinking") else answer)   # keep the model's own reasoning when we have it
+          msgs = build_messages(r["src"]) + r.get("history", []) + [{"role": "assistant", "content": content}]
+          mi, w = renderer.build_supervised_example(msgs, effort=THINK)
+          if mi.length > max_len:
+              continue
+          datums.append(datum_from_model_input_weights(mi, w, max_len))
+          ntok += mi.length
+      return datums, ntok
+
+    datums, ntok = to_datums(rows)
+    vdatums = to_datums([json.loads(l) for l in open(val)])[0] if val else []
     print(f"{len(datums)} examples, {ntok / 1e6:.2f}M tokens per epoch", flush=True)
     sc = tinker.ServiceClient()
     # Resumable at epoch granularity: a restarted run reloads weights + optimizer from the last saved state.
@@ -82,6 +87,20 @@ def train(data, name, epochs, batch, lr, rank, max_len, seed=0):
     steps_total = epochs * per_epoch
     log = open(f"runs/{name}_train.jsonl", "a")
     ckpts = prog["ckpts"]
+
+    def val_nll():
+        tot = wt = 0.0
+        for i in range(0, len(vdatums), batch):
+            chunk = vdatums[i:i + batch]
+            out = tc.forward(chunk, "cross_entropy").result()
+            tot += sum(sum(o["elementwise_loss"].data) for o in out.loss_fn_outputs)
+            wt += sum(float(sum(d.loss_fn_inputs["weights"].data)) for d in chunk)
+        return tot / max(wt, 1)
+
+    if vdatums and prog["epochs_done"] == 0:
+        v = val_nll()
+        log.write(json.dumps({"step": 0, "val_nll": v, "t": time.time()}) + "\n"); log.flush()
+        print(f"val nll before training {v:.4f}", flush=True)
     for ep in range(prog["epochs_done"], epochs):
         order = list(range(len(datums)))
         random.Random(seed * 1000 + ep).shuffle(order)
@@ -105,6 +124,10 @@ def train(data, name, epochs, batch, lr, rank, max_len, seed=0):
         prog = {"epochs_done": ep + 1, "state": state, "ckpts": ckpts}
         json.dump(prog, open(prog_path, "w"))
         print("checkpoint", ckpts[-1], flush=True)
+        if vdatums:
+            v = val_nll()
+            log.write(json.dumps({"step": step, "epoch": ep, "val_nll": v, "t": time.time()}) + "\n"); log.flush()
+            print(f"val nll after epoch {ep + 1}: {v:.4f}", flush=True)
     json.dump({"checkpoints": ckpts, "examples": len(datums), "tokens_per_epoch": ntok, "epochs": epochs,
                "lr": lr, "rank": rank, "batch": batch}, open(f"runs/{name}_ckpts.json", "w"), indent=1)
 
@@ -120,8 +143,9 @@ if __name__ == "__main__":
     t.add_argument("data"); t.add_argument("--name", required=True); t.add_argument("--epochs", type=int, default=3)
     t.add_argument("--batch", type=int, default=16); t.add_argument("--lr", type=float, default=3e-4)
     t.add_argument("--rank", type=int, default=32); t.add_argument("--max-len", type=int, default=12000)
+    t.add_argument("--val", default=None, help="held-out SFT jsonl; its loss is logged before training and after each epoch")
     a = ap.parse_args()
     if a.cmd == "build":
         build(a.tasks, a.out, a.pairs, a.min_speedup, a.per_task, a.require_thinking)
     else:
-        train(a.data, a.name, a.epochs, a.batch, a.lr, a.rank, a.max_len)
+        train(a.data, a.name, a.epochs, a.batch, a.lr, a.rank, a.max_len, val=a.val)
