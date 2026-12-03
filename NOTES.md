@@ -12,8 +12,10 @@ Newest entries at the bottom. Every experiment has a cost estimate (approved bef
 | Exp 2: SFT data + first fine-tune (code-only targets) | done - **negative result** |
 | Exp 2b: retrain keeping the model's own reasoning | done - small gain (+0.03 fast_1@1 on L2) |
 | Exp 3: harder task set + test-time refinement | done - **refinement is a large gain** (0.39 -> 0.68 per chain on L2) |
+| Reference decision (user, Dec 3): **TF32-enabled PyTorch reference is the headline**; standard reference reported alongside | in force |
+| Exp 4: fine-tune on the model's own repairs | done - small gain (+0.05 per chain on L2 with 2 revisions, CI just clears 0) |
 | Next step | to be agreed with the user |
-| RL / refinement / second benchmark | not started |
+| RL / second benchmark | not started |
 
 ## Cost ledger
 
@@ -25,7 +27,8 @@ Newest entries at the bottom. Every experiment has a cost estimate (approved bef
 | 2 | Synthetic data + code-only fine-tune | ~$340 (cap $420) for 2 + 2b | yes | ~$170: Claude ~$68, Tinker ~$31, Modal ~$70 |
 | 2b | Retrain with reasoning | ~$90, inside Exp 2's budget | yes | ~$76: Tinker ~$36, Modal ~$40 |
 | 3 | Harder tasks + test-time refinement | ~$82 (cap $110) | yes | ~$38: Tinker ~$11, Modal ~$27 |
-| | **Total to date** | | | **~$395**: Modal $199 billed, Tinker ~$112 and Claude ~$84 from token counts |
+| 4 | Fine-tune on repairs (incl. TF32 baseline re-grading) | ~$210, later ~$250 (cap $280) | yes | ~$246: Tinker ~$112, Modal $134 billed |
+| | **Total to date** | | | **~$641**: Modal $333 billed, Tinker ~$224 and Claude ~$84 from token counts |
 
 Billing reconciliation, 2026-12-02 09:45 UTC:
 - **Modal** is billed: $61.53 on Dec 1 and $110.52 on Dec 2 for `kernel-grader`.
@@ -343,3 +346,56 @@ Actions taken:
 - Grader g7 adds `ref_tf32` (default off, so earlier results are unchanged; cheat suite 20/20).
 - **Exp 4 training data is graded against the TF32 reference**, so "faster than PyTorch" in the training signal cannot be earned from the precision gap. Decided without asking because it only makes the filter stricter; reversible.
 - Open decision for the user: which reference is the headline on KernelBench. Stock PyTorch (comparable to papers, flatters Triton on matmul) or TF32-enabled (fairer). Both will be reported.
+
+
+## 2026-12-03 - Exp 4: fine-tune on the model's own repairs - small gain
+
+**From here on the headline reference is PyTorch with TF32 enabled for matmul (`KG_REF_TF32=1`, grader g7).** The user chose this on Dec 3. Chain metrics below count an attempt as solved when it is strict-correct and > 1.02x.
+
+### Data (`kopt/exp4_data.sh`)
+1,500 hard training tasks (`tasks/hard/train.jsonl`), untrained Inkling 2 Mini, 4 chains per task, up to 2 revisions, 5 timed trials.
+
+| Turns allowed | chain fast_1 | any of 4 chains | attempts per chain |
+|---|---|---|---|
+| 1 | 0.266 | 0.489 | 1.00 |
+| 2 | 0.491 | 0.719 | 1.73 |
+| 3 | 0.623 | 0.801 | 2.24 |
+
+SFT set (`kopt/sft_repair.py`, `artifacts/exp4/sft.jsonl.gz`): 2,733 examples = 733 first attempts (fastest verified per task) + 2,000 repairs (1,259 after one round of feedback, 741 after two), all ending correct and fast, all with the model's own reasoning. 2,147 such repairs were available.
+
+### Bug: loss on history turns (first training run wasted, ~$47)
+The `tml_v0` renderer's `build_supervised_example` puts loss on **every** assistant turn, not only the last. In a repair example the earlier assistant turns are the failed, code-only attempts, so the first run (`exp4_sft`, 2 passes) trained the model to emit failed code with no reasoning. Held-out result: first attempt 0.131 (untrained 0.264), 639 of 800 first attempts had empty reasoning. Fix in `kopt/sft.py`: zero the weights before the final assistant message (checked on 303 repair examples: one contiguous span starting at the reasoning). **Lesson: decode the weighted span of at least one example of every kind before paying for a run.** Loss numbers from the first run used the faulty mask and are not comparable.
+
+### Corrected run (`exp4b_sft`, 1 pass, lr 3e-4, rank 32, 21.3M tokens)
+Held-out loss (343 examples built from untrained held-out chains): 0.2555 -> 0.2473. Train/held-out loss per step: `results/training/exp4b_sft_train.jsonl`. Checkpoint: `tinker://` path in `results/training/exp4b_sft_ckpts.json`.
+
+Hard held-out set (200 tasks, 4 chains), paired by task, bootstrap 95% CI:
+
+| Turns allowed | untrained | repair-trained | diff | CI |
+|---|---|---|---|---|
+| 1 | 0.264 | 0.276 | +0.013 | [-0.019, +0.044] |
+| 2 | 0.441 | 0.469 | +0.028 | [-0.006, +0.061] |
+| 3 | 0.560 | 0.593 | +0.033 | [+0.001, +0.062] |
+
+Only one checkpoint was scored, so there was no selection on held-out data.
+
+### KernelBench Level 2, TF32 reference (`kopt/exp4_kb.sh`, 4 chains per task, run once)
+
+| Turns allowed | untrained | repair-trained | diff | CI | any of 4 chains (untr. / trained) |
+|---|---|---|---|---|---|
+| 1 | 0.265 | 0.258 | -0.007 | [-0.068, +0.052] | 0.47 / 0.50 |
+| 2 | 0.440 | 0.468 | +0.028 | [-0.028, +0.083] | 0.68 / 0.74 |
+| 3 | 0.578 | 0.627 | +0.050 | [+0.003, +0.100] | 0.78 / 0.82 |
+
+Attempts per chain at 3 turns: 2.29 untrained, 2.27 trained (equal compute).
+Standard reference, same 4 untrained chains (Exp 3 grades): 0.378 / 0.555 / 0.667.
+Claude Opus 5.5 first attempts re-graded against the TF32 reference: fast_1@1 0.69 (0.68 with the 1.02 margin), fast_1@2 0.80; standard reference 0.73 / 0.84. The earlier rescaled estimate (0.71 / 0.82) was slightly optimistic.
+
+### Reading
+- Refinement is still the large effect (+0.31 per chain on L2 under the TF32 reference). Training on repairs adds about +0.03 to +0.05 on top, visible only with revisions, and the interval barely excludes zero. First attempts do not improve.
+- This matches Exp 2b: SFT on the model's own verified outputs moves loss and scores by a few points at most, because the targets are already likely under the model.
+- With two revisions the trained small model's single chain (0.63) is close to Claude's single first attempt (0.68) on L2, at roughly 2.3 small-model attempts.
+- Not yet done: reading every > 3x kernel from these runs (38 L2 tasks have at least one under the TF32 reference); best-of-k at equal compute under the TF32 reference for the untrained model beyond 4 chains.
+
+### Cost
+Tinker ~$112 from token counts (sampling 19,782 samples, 50.3M in / 109.0M out = ~$62; training 3 passes x 21.3M tokens = ~$48, of which ~$32 was the faulty run; held-out loss ~$2). Modal $134 billed for Exp 4 ($166.46 on Dec 2 less $137.29 already counted, plus $104.10 on Dec 3 and $0.83 for the TF32 reference timing). Total ~$246 against an estimate of ~$250 and a cap of $280. The Tinker training-billing mismatch noted on Dec 2 is still unresolved.
