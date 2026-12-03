@@ -6,7 +6,7 @@ export KG_REF_TF32=1
 cd "$(dirname "$0")/.."
 R=runs/exp4/train; A=artifacts/exp4; O=results/exp4; M=thinkingmachines/Inkling-2-Mini
 mkdir -p $R $A $O
-save() { cp $R/graded_t*.jsonl $O/ 2>/dev/null; for f in $R/samples_t*.jsonl; do gzip -c $f > $A/train_$(basename $f).gz; done; git add -A; git commit -qm "Exp 4: $1
+save() { cp $R/graded_t*.jsonl $O/ 2>/dev/null; for f in $R/samples_t*.jsonl; do gzip -nc $f > $A/train_$(basename $f).gz; done; git add -A; git commit -qm "Exp 4: $1
 
 Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01VR3tb9e6jubZtpkjZJ6cTJ"; git push -q origin HEAD:main HEAD:claude/practical-albattani-i6jffd 2>/dev/null; }
