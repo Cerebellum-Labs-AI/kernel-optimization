@@ -65,6 +65,11 @@ def train(data, name, epochs, batch, lr, rank, max_len, seed=0, val=None):
                      if r.get("thinking") else answer)   # keep the model's own reasoning when we have it
           msgs = build_messages(r["src"]) + r.get("history", []) + [{"role": "assistant", "content": content}]
           mi, w = renderer.build_supervised_example(msgs, effort=THINK)
+          if r.get("history"):
+              # The renderer puts loss on every assistant turn. Earlier turns here are the failed attempts
+              # (code only), so train on the final answer alone.
+              w = w.clone()
+              w[:renderer.build_generation_prompt(msgs[:-1], effort=THINK).length] = 0
           if mi.length > max_len:
               continue
           datums.append(datum_from_model_input_weights(mi, w, max_len))
