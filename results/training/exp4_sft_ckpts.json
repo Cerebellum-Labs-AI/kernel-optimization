@@ -1,0 +1,12 @@
+{
+ "checkpoints": [
+  "tinker://b27b67b9-0012-5a7a-b1fc-e8f9a8d2d407:train:0/sampler_weights/exp4_sft-ep1",
+  "tinker://b27b67b9-0012-5a7a-b1fc-e8f9a8d2d407:train:0/sampler_weights/exp4_sft-ep2"
+ ],
+ "examples": 2723,
+ "tokens_per_epoch": 21282356,
+ "epochs": 2,
+ "lr": 0.0003,
+ "rank": 32,
+ "batch": 16
+}
