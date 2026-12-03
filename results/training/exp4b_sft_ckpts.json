@@ -1,0 +1,11 @@
+{
+ "checkpoints": [
+  "tinker://8ecd63a4-333a-5f25-8450-766e3a49da25:train:0/sampler_weights/exp4b_sft-ep1"
+ ],
+ "examples": 2723,
+ "tokens_per_epoch": 21282356,
+ "epochs": 1,
+ "lr": 0.0003,
+ "rank": 32,
+ "batch": 16
+}
