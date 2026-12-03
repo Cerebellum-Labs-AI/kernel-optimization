@@ -1,0 +1,3 @@
+{"turns": 1, "chain_fast1": 0.1313, "any_chain_fast1": 0.28, "attempts_per_chain": 1.0}
+{"turns": 2, "chain_fast1": 0.3, "any_chain_fast1": 0.505, "attempts_per_chain": 1.869}
+{"turns": 3, "chain_fast1": 0.4313, "any_chain_fast1": 0.66, "attempts_per_chain": 2.569}
