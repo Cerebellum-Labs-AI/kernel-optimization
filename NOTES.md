@@ -14,8 +14,9 @@ Newest entries at the bottom. Every experiment has a cost estimate (approved bef
 | Exp 3: harder task set + test-time refinement | done - **refinement is a large gain** (0.39 -> 0.68 per chain on L2) |
 | Reference decision (user, Dec 3): **TF32-enabled PyTorch reference is the headline**; standard reference reported alongside | in force |
 | Exp 4: fine-tune on the model's own repairs | done - small gain (+0.05 per chain on L2 with 2 revisions, CI just clears 0) |
-| Next step | to be agreed with the user |
-| RL / second benchmark | not started |
+| Exp 5 pilot: RL against the grader, 6 rounds | done - **held-out first-attempt fast rate 0.276 -> 0.371** (+0.095, CI [+0.062,+0.130]) |
+| Next step | full RL run (30 rounds) awaiting user go-ahead; fix length drift first |
+| Second benchmark | not started |
 
 ## Cost ledger
 
@@ -28,7 +29,8 @@ Newest entries at the bottom. Every experiment has a cost estimate (approved bef
 | 2b | Retrain with reasoning | ~$90, inside Exp 2's budget | yes | ~$76: Tinker ~$36, Modal ~$40 |
 | 3 | Harder tasks + test-time refinement | ~$82 (cap $110) | yes | ~$38: Tinker ~$11, Modal ~$27 |
 | 4 | Fine-tune on repairs (incl. TF32 baseline re-grading) | ~$210, later ~$250 (cap $280) | yes | ~$246: Tinker ~$112, Modal $134 billed |
-| | **Total to date** | | | **~$641**: Modal $333 billed, Tinker ~$224 and Claude ~$84 from token counts |
+| 5p | RL pilot (6 rounds + held-out scoring) | ~$55 | yes | ~$54: Tinker ~$32 from tokens, Modal ~$21 estimated (not yet read from billing) |
+| | **Total to date** | | | **~$695**: Modal $333 billed, Tinker ~$224 and Claude ~$84 from token counts |
 
 Billing reconciliation, 2026-12-02 09:45 UTC:
 - **Modal** is billed: $61.53 on Dec 1 and $110.52 on Dec 2 for `kernel-grader`.
@@ -399,3 +401,38 @@ Claude Opus 5.5 first attempts re-graded against the TF32 reference: fast_1@1 0.
 
 ### Cost
 Tinker ~$112 from token counts (sampling 19,782 samples, 50.3M in / 109.0M out = ~$62; training 3 passes x 21.3M tokens = ~$48, of which ~$32 was the faulty run; held-out loss ~$2). Modal $134 billed for Exp 4 ($166.46 on Dec 2 less $137.29 already counted, plus $104.10 on Dec 3 and $0.83 for the TF32 reference timing). Total ~$246 against an estimate of ~$250 and a cap of $280. The Tinker training-billing mismatch noted on Dec 2 is still unresolved.
+
+## 2026-12-04 - Exp 5 pilot: RL against the grader (6 rounds) - clear gain on held-out tasks
+
+**Setup** (`kopt/rl.py`, `kopt/rl_pilot.sh`). Start from the repair-trained weights (`exp4b_sft`). Each round: 128 hard training tasks x 4 first attempts at temperature 1.0 (effort 0.3, max 16,384 tokens), graded with 5 trials under the TF32 reference. Reward, frozen before the run: 0 if not strict-correct; 0.3 + 0.2*min(s,1) if correct but not faster (s <= 1.02); 0.8 + 0.2*min(log2 s, 2)/2 if faster. Advantage = reward minus the task's mean over its 4 attempts; tasks with identical rewards are dropped. Importance-sampling policy gradient, batch 32, lr 5e-5, ~15 steps per round. No KernelBench tasks anywhere.
+
+**Training rounds** (each round uses different tasks; ~+-0.03 noise):
+
+| Round | correct | fast (>1.02x) | mean reward | mean out tokens | cut off at token limit (of 512) |
+|---|---|---|---|---|---|
+| 0 | 0.643 | 0.273 | 0.388 | 6,449 | 24 |
+| 1 | 0.682 | 0.340 | 0.440 | 6,688 | 27 |
+| 2 | 0.697 | 0.352 | 0.455 | 7,676 | 41 |
+| 3 | 0.738 | 0.369 | 0.482 | 8,010 | 55 |
+| 4 | 0.730 | 0.340 | 0.463 | 8,256 | 66 |
+| 5 | 0.690 | 0.357 | 0.447 | 8,700 | 68 |
+
+**Held-out hard tasks** (200 tasks x 4 first attempts, temperature 0.7, TF32 reference; paired bootstrap over tasks):
+
+| | untrained | repair-trained (start) | after 6 RL rounds |
+|---|---|---|---|
+| fast, first attempt | 0.264 | 0.276 | **0.371** |
+| correct | 0.657 | 0.686 | 0.714 |
+| any of 4 fast | 0.465 | 0.485 | 0.580 |
+
+RL vs its starting point: fast +0.095 [+0.062, +0.130]; correct +0.028 [-0.011, +0.066]. Vs untrained: fast +0.107 [+0.074, +0.144]. This is the first training result in the project whose interval is well clear of zero. Most of the gain is correct-but-slow answers turning into faster ones (correct-and-slow 328 -> 274 of 800; fast 221 -> 297), which is what the reward pays for.
+
+**Problems seen.**
+- Length drift: mean output grew 6.4k -> 8.7k tokens over the rounds, and cut-offs at the 16,384 limit rose from 5% to 13% of attempts (92 of 800 on held-out, vs 12 no-code for the starting model). Cut-offs score 0, so this is costing several points. Fix before a longer run: raise the token limit or add a mild length cost.
+- Training reward flattened after round 3; with different tasks per round and the growing cut-offs it is not clear whether learning has stalled.
+
+**Reward-gaming check.** Count of >3x kernels per training round stayed flat (39, 41, 42, 43, 41, 29). On held-out: 75 of 800 above 3x (64 for the starting model), median speedup among fast answers 1.75 (1.93 before) - no shift toward implausible speedups. Read the two fastest training kernels by hand (148x on hard_4242_01454, 121x on hard_4242_01033): both replace ConvTranspose3d (padding 0) + global mean with sum(input) x sum(weights), which is exact algebra, all in Triton. The 36 held-out tasks with a >3x answer have not all been read.
+
+**Not yet done.** KernelBench has not been run with these weights (kept for the end of the full run). Refinement chains with the RL weights not run.
+
+**Cost.** Tinker ~$32 from token counts (rollouts 23.4M out = $11.7; training 22.8M tokens = $17.1; held-out sampling $3.4). Modal ~$21 estimated at $0.0055 per graded attempt x 3,872; not yet read from billing. Total ~$54 against an estimate of ~$55.
