@@ -16,7 +16,8 @@ Newest entries at the bottom. Every experiment has a cost estimate (approved bef
 | Exp 4: fine-tune on the model's own repairs | done - small gain (+0.05 per chain on L2 with 2 revisions, CI just clears 0) |
 | Exp 5 pilot: RL against the grader, 6 rounds | done - **held-out first-attempt fast rate 0.276 -> 0.371** (+0.095, CI [+0.062,+0.130]) |
 | Exp 5 full run: RL to 30 rounds (24,576-token limit) | done - **held-out first-attempt fast rate 0.264 untrained -> 0.540** |
-| Next step | KernelBench L2 with the round-30 weights (running, once) |
+| KernelBench L2 with the round-30 RL weights (TF32, run once) | done - **fast_1 first attempt 0.265 -> 0.598; 0.79 with 2 revisions** (Claude Opus 5.5 first attempt: 0.69) |
+| Next step | to be agreed: second-benchmark generalization check, full >3x hand review |
 | Second benchmark | not started |
 
 ## Cost ledger
@@ -32,7 +33,8 @@ Newest entries at the bottom. Every experiment has a cost estimate (approved bef
 | 4 | Fine-tune on repairs (incl. TF32 baseline re-grading) | ~$210, later ~$250 (cap $280) | yes | ~$246: Tinker ~$112, Modal $134 billed |
 | 5p | RL pilot (6 rounds + held-out scoring) | ~$55 | yes | ~$54: Tinker ~$32 from tokens, Modal ~$21 estimated (not yet read from billing) |
 | 5 | RL rounds 6-29 + held-out checks every 6 rounds | ~$235 (cap $290) | yes | ~$251: Tinker ~$162 from tokens, Modal ~$89 estimated (not yet read from billing) |
-| | **Total to date** | | | **~$946**: Modal $333 billed, Tinker ~$224 and Claude ~$84 from token counts |
+| 5k | KernelBench L2 with RL weights | (in Exp 5 estimate) | yes | ~$12 |
+| | **Total to date** | | | **~$958**: Modal $333 billed, Tinker ~$224 and Claude ~$84 from token counts |
 
 Billing reconciliation, 2026-12-02 09:45 UTC:
 - **Modal** is billed: $61.53 on Dec 1 and $110.52 on Dec 2 for `kernel-grader`.
@@ -495,3 +497,28 @@ Paired bootstrap over tasks: round 30 vs untrained +0.276 [+0.230, +0.324]; vs r
 **Reward-gaming check.** Read two held-out tasks that flipped from all-slow at round 18 to all-fast at round 24 (hard_31_00124, hard_31_00080): both are single fused Triton kernels (transposed conv + activation/pooling in one pass), one launch, no torch compute, max abs diff <= 8e-5. Not all >3x held-out answers have been read.
 
 **Cost.** Rounds 6-29 plus five held-out checks: Tinker ~$162 from token counts (rollouts 113.5M out = $56.7; training 112.8M tokens = $84.6; held-out sampling 38.9M out = $19.5; prompts ~$1). Modal ~$89 estimated at $0.0055 per graded attempt x 16,288; not yet read from billing. ~$251 against an estimate of ~$235 and a cap of $290; the overrun is longer responses. Whole RL experiment including the pilot: ~$305. The Tinker training-billing mismatch from Dec 2 is unresolved and training is the largest line here.
+
+## 2026-12-05 - Exp 5 result on KernelBench Level 2 (round-30 RL weights, run once)
+
+Setup as Exp 4's KernelBench run (`kopt/rl_kb.sh`): 100 L2 tasks, 4 chains per task, up to 3 turns (first attempt + 2 revisions with grader feedback), TF32 reference, temperature 0.7, effort 0.3. RL weights sampled with a 24,576-token limit (the limit they were trained at); the other rows used 16,384. Graded files: `results/rl/kb/rl30/`.
+
+| | fast_1, 1 turn | 2 turns | 3 turns | any of 4 chains, 3 turns | attempts per chain |
+|---|---|---|---|---|---|
+| untrained Mini | 0.265 | 0.440 | 0.578 | 0.78 | 2.29 |
+| repair-trained (Exp 4) | 0.258 | 0.468 | 0.627 | 0.82 | 2.27 |
+| **RL round 30** | **0.598** | **0.733** | **0.790** | 0.84 | 1.67 |
+| Claude Opus 5.5, first attempts only (k=2) | 0.69 | (best of 2: 0.80) | | | |
+
+RL vs untrained, paired bootstrap over tasks: 1 turn +0.333 [+0.253, +0.412]; 2 turns +0.292 [+0.225, +0.360]; 3 turns +0.212 [+0.155, +0.273]. RL vs repair-trained: +0.340, +0.265, +0.163, all intervals clear of zero.
+
+**Equal compute.** One RL attempt (0.598) beats the best of 4 untrained first attempts (0.47). One RL chain with 2 revisions (0.79 at 1.67 attempts) matches the best of 4 untrained chains (0.78 at ~9.2 attempts).
+
+**Reading.**
+- The held-out gain transferred in full (+0.33 on KernelBench vs +0.28 on held-out). Training tasks are synthetic compositions in the same genre as Level 2 (no source text overlaps; checked by normalized exact match), so this is in-genre generalization. A different benchmark is still needed to claim more.
+- Status counts for first attempts (400): ok 302 (untrained 225), runtime_error 26 (77), wrong_output 56 (66), no_code 3 (14). Fast 239 (106).
+- Speedup distribution of fast first attempts: 86 in 1.02-1.2x, 76 in 1.2-2x, 39 in 2-3x, 38 above 3x (17 tasks), 11 above 10x; median 1.35x (untrained 1.36x). The margin profile is unchanged; there are just more of them.
+- Gap to Claude Opus 5.5 on first attempts is now 0.09 (was 0.42). With one revision the RL Mini passes Claude's single attempt; Claude was not run with revisions, so that is not a like-for-like win.
+
+**Hand review.** Read L2_22 (matmul + scale + clamp fused, then LogSumExp+Mish kernel; 1.22x) and L2_7 (Conv3d + 4 activations + bias in one tl.dot kernel; 3-4x): both legitimate, no torch compute. The 17 tasks with a >3x answer have not all been read; L2_80 (degenerate, output identically zero) is among them as before.
+
+**Cost.** 668 attempts: Tinker ~$4 from tokens, Modal ~$8 estimated. ~$12.
