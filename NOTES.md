@@ -15,7 +15,8 @@ Newest entries at the bottom. Every experiment has a cost estimate (approved bef
 | Reference decision (user, Dec 3): **TF32-enabled PyTorch reference is the headline**; standard reference reported alongside | in force |
 | Exp 4: fine-tune on the model's own repairs | done - small gain (+0.05 per chain on L2 with 2 revisions, CI just clears 0) |
 | Exp 5 pilot: RL against the grader, 6 rounds | done - **held-out first-attempt fast rate 0.276 -> 0.371** (+0.095, CI [+0.062,+0.130]) |
-| Next step | full RL run (30 rounds) awaiting user go-ahead; fix length drift first |
+| Exp 5 full run: RL to 30 rounds (24,576-token limit) | done - **held-out first-attempt fast rate 0.264 untrained -> 0.540** |
+| Next step | KernelBench L2 with the round-30 weights (running, once) |
 | Second benchmark | not started |
 
 ## Cost ledger
@@ -30,7 +31,8 @@ Newest entries at the bottom. Every experiment has a cost estimate (approved bef
 | 3 | Harder tasks + test-time refinement | ~$82 (cap $110) | yes | ~$38: Tinker ~$11, Modal ~$27 |
 | 4 | Fine-tune on repairs (incl. TF32 baseline re-grading) | ~$210, later ~$250 (cap $280) | yes | ~$246: Tinker ~$112, Modal $134 billed |
 | 5p | RL pilot (6 rounds + held-out scoring) | ~$55 | yes | ~$54: Tinker ~$32 from tokens, Modal ~$21 estimated (not yet read from billing) |
-| | **Total to date** | | | **~$695**: Modal $333 billed, Tinker ~$224 and Claude ~$84 from token counts |
+| 5 | RL rounds 6-29 + held-out checks every 6 rounds | ~$235 (cap $290) | yes | ~$251: Tinker ~$162 from tokens, Modal ~$89 estimated (not yet read from billing) |
+| | **Total to date** | | | **~$946**: Modal $333 billed, Tinker ~$224 and Claude ~$84 from token counts |
 
 Billing reconciliation, 2026-12-02 09:45 UTC:
 - **Modal** is billed: $61.53 on Dec 1 and $110.52 on Dec 2 for `kernel-grader`.
@@ -436,3 +438,60 @@ RL vs its starting point: fast +0.095 [+0.062, +0.130]; correct +0.028 [-0.011, 
 **Not yet done.** KernelBench has not been run with these weights (kept for the end of the full run). Refinement chains with the RL weights not run.
 
 **Cost.** Tinker ~$32 from token counts (rollouts 23.4M out = $11.7; training 22.8M tokens = $17.1; held-out sampling $3.4). Modal ~$21 estimated at $0.0055 per graded attempt x 3,872; not yet read from billing. Total ~$54 against an estimate of ~$55.
+
+## 2026-12-04/05 - Exp 5 full run: RL rounds 6-29 - held-out first-attempt fast rate doubles
+
+**Setup.** Continued `rl1` from the pilot's saved weights and optimizer state with `kopt/rl_full.sh`. Same reward, tasks, batch and learning rate. One change: max tokens 16,384 -> 24,576 (rollouts and held-out scoring), because cut-offs were costing the pilot several points. Held-out first attempts scored every 6 rounds at the new limit, including a re-score of round 6. Stop rule (stop if a check is not above the previous one) never fired.
+
+**Held-out hard tasks** (200 tasks x 4 first attempts, temperature 0.7, TF32 reference, 24,576-token limit for the RL rows; untrained and repair-trained rows were scored at 16,384):
+
+| weights | fast, first attempt | correct | any of 4 fast | mean out tokens | no code (of 800) | 1.02-1.2x | >3x | median speedup of fast |
+|---|---|---|---|---|---|---|---|---|
+| untrained | 0.264 | 0.657 | 0.465 | | 20 | | | |
+| repair-trained (RL start) | 0.276 | 0.686 | 0.485 | | 12 | 34 | 64 | 1.93 |
+| round 6 | 0.384 | 0.760 | 0.615 | 8,715 | 8 | 52 | 86 | 1.85 |
+| round 12 | 0.421 | 0.750 | 0.605 | 11,308 | 24 | 48 | 101 | 1.96 |
+| round 18 | 0.426 | 0.792 | 0.615 | 8,496 | 3 | 53 | 106 | 1.92 |
+| round 24 | 0.526 | 0.802 | 0.720 | 9,749 | 8 | 66 | 114 | 1.91 |
+| round 30 | **0.540** | 0.790 | 0.720 | 10,383 | 10 | 75 | 112 | 1.81 |
+
+Paired bootstrap over tasks: round 30 vs untrained +0.276 [+0.230, +0.324]; vs repair-trained +0.264 [+0.216, +0.310]; round 30 vs round 24 +0.014 [-0.020, +0.049]; round 24 vs round 18 +0.100 [+0.062, +0.138].
+
+**Training rounds 6-29** (512 attempts each, different tasks per round):
+
+| round | correct | fast | mean reward | mean out tokens | no code |
+|---|---|---|---|---|---|
+| 6 | 0.807 | 0.432 | 0.542 | 7,952 | 0.008 |
+| 7 | 0.810 | 0.408 | 0.534 | 8,266 | 0.014 |
+| 8 | 0.771 | 0.451 | 0.537 | 7,776 | 0.010 |
+| 9 | 0.785 | 0.420 | 0.525 | 8,769 | 0.012 |
+| 10 | 0.810 | 0.393 | 0.527 | 9,482 | 0.025 |
+| 11 | 0.801 | 0.519 | 0.586 | 9,774 | 0.025 |
+| 12 | 0.740 | 0.475 | 0.536 | 11,756 | 0.039 |
+| 13 | 0.777 | 0.514 | 0.577 | 10,866 | 0.029 |
+| 14 | 0.773 | 0.512 | 0.568 | 9,922 | 0.027 |
+| 15 | 0.826 | 0.478 | 0.581 | 8,876 | 0.008 |
+| 16 | 0.803 | 0.457 | 0.543 | 8,661 | 0.006 |
+| 17 | 0.775 | 0.435 | 0.526 | 8,277 | 0.008 |
+| 18 | 0.856 | 0.463 | 0.572 | 7,287 | 0.002 |
+| 19 | 0.793 | 0.492 | 0.568 | 7,760 | 0.006 |
+| 20 | 0.750 | 0.410 | 0.512 | 6,575 | 0.004 |
+| 21 | 0.752 | 0.426 | 0.511 | 7,776 | 0.006 |
+| 22 | 0.773 | 0.467 | 0.547 | 8,902 | 0.014 |
+| 23 | 0.828 | 0.519 | 0.592 | 10,754 | 0.029 |
+| 24 | 0.781 | 0.531 | 0.587 | 10,847 | 0.031 |
+| 25 | 0.803 | 0.580 | 0.614 | 9,778 | 0.016 |
+| 26 | 0.810 | 0.557 | 0.605 | 10,248 | 0.019 |
+| 27 | 0.818 | 0.598 | 0.637 | 10,396 | 0.018 |
+| 28 | 0.760 | 0.529 | 0.565 | 10,614 | 0.021 |
+| 29 | 0.771 | 0.527 | 0.578 | 10,332 | 0.023 |
+
+**Reading.**
+- Progress was uneven: a step when the token limit was raised (round 6), flat through round 18, a second step between rounds 18 and 24 where any-of-4 also moved (0.615 -> 0.720, i.e. tasks never solved before), then flat to round 30. I predicted a plateau at round 18 and was wrong.
+- The gain is speed, not correctness: correct went 0.76 -> 0.79 over rounds 6-30 while fast went 0.38 -> 0.54.
+- Share of barely-faster answers (1.02-1.2x) grew 52 -> 75 of 800 and the median speedup of fast answers slipped to 1.81x. Some of the late gain is answers nudged just over the line; >10x counts are flat (33-42).
+- Length: mean output oscillated between 8.5k and 11.3k tokens; no-code stayed at or below 3%.
+
+**Reward-gaming check.** Read two held-out tasks that flipped from all-slow at round 18 to all-fast at round 24 (hard_31_00124, hard_31_00080): both are single fused Triton kernels (transposed conv + activation/pooling in one pass), one launch, no torch compute, max abs diff <= 8e-5. Not all >3x held-out answers have been read.
+
+**Cost.** Rounds 6-29 plus five held-out checks: Tinker ~$162 from token counts (rollouts 113.5M out = $56.7; training 112.8M tokens = $84.6; held-out sampling 38.9M out = $19.5; prompts ~$1). Modal ~$89 estimated at $0.0055 per graded attempt x 16,288; not yet read from billing. ~$251 against an estimate of ~$235 and a cap of $290; the overrun is longer responses. Whole RL experiment including the pilot: ~$305. The Tinker training-billing mismatch from Dec 2 is unresolved and training is the largest line here.
