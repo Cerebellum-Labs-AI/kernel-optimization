@@ -1,5 +1,7 @@
 # Lab notebook
 
+**New here? Read the last section first: "HANDOFF FOR THE WRITE-UP".** It has the consolidated results, definitions, file map, caveats and open items. The dated sections above it are the full history.
+
 Newest entries at the bottom. Every experiment has a cost estimate (approved before launch) and an actual.
 
 ## Status
@@ -19,7 +21,7 @@ Newest entries at the bottom. Every experiment has a cost estimate (approved bef
 | KernelBench L2 with the round-30 RL weights (TF32, run once) | done - **fast_1 first attempt 0.265 -> 0.598; 0.79 with 2 revisions** (Claude Opus 5.5 first attempt: 0.69) |
 | KernelBench Level 1 with the RL weights (report only, TF32) | done - fast_1 first attempt 0.125 -> 0.174 on 66 tasks |
 | Second benchmark: KernelBenchX (170 usable tasks) | done - **no transfer**: correct 0.341 untrained vs 0.346 RL; fewer compile errors, more wrong outputs |
-| Next step | to be agreed with the user |
+| Next step | **write-up** (user decision, Dec 5). No further training planned. See "HANDOFF FOR THE WRITE-UP" at the end of this file. |
 
 ## Cost ledger
 
@@ -36,7 +38,7 @@ Newest entries at the bottom. Every experiment has a cost estimate (approved bef
 | 5 | RL rounds 6-29 + held-out checks every 6 rounds | ~$235 (cap $290) | yes | ~$251: Tinker ~$162 from tokens, Modal ~$89 estimated (not yet read from billing) |
 | 5k | KernelBench L2 with RL weights | (in Exp 5 estimate) | yes | ~$12 |
 | 6 | KernelBench Level 1 with RL weights + KernelBenchX check | ~$5 + ~$25 (cap $40) | yes | ~$7 + ~$18 (Tinker ~$14 from tokens incl. ~$2.6 wasted on a prompt bug; Modal estimated) |
-| | **Total to date** | | | **~$983**: Modal $333 billed, Tinker ~$224 and Claude ~$84 from token counts |
+| | **Total to date** | | | **~$983**: Modal ~$465 ($333 billed through Dec 3; ~$132 since then estimated from attempt counts and grading seconds), Tinker ~$434 from token counts, Claude ~$84 from token counts |
 
 Billing reconciliation, 2026-12-02 09:45 UTC:
 - **Modal** is billed: $61.53 on Dec 1 and $110.52 on Dec 2 for `kernel-grader`.
@@ -590,3 +592,205 @@ The models do not write hybrid code. Across all 30 RL training rounds (15,360 gr
 Caveat on what this hybrid number is: it is "what these models produced, scored leniently", not "what a model prompted or trained to produce hybrid code would score". DRTriton-style fragment search (replace some operators, keep PyTorch for the rest) was not run.
 
 Side finding: 19 of the RL model's 1,200 evaluation attempts were rejected as "no @triton.jit kernel defined". These are not hybrid attempts: the final code block holds only the `ModelNew` class (or a stub with `...`) and the kernels are in an earlier block or missing. The prompt asks for a single block, so they stay failures.
+
+
+---
+
+# HANDOFF FOR THE WRITE-UP (2026-12-05)
+
+Written so that someone (or another coding agent) with only this repository can write the report. Everything below is backed by files in `results/` and `artifacts/`; section references point to the dated entries above.
+
+## 1. One-paragraph summary
+
+Goal: post-train a small open model (Inkling 2 Mini on Tinker, thinking effort 0.3) to rewrite PyTorch modules as faster, correct Triton kernels, measured on KernelBench Level 2 (Triton backend, strict fast_1), for roughly $1k. Outcome: supervised fine-tuning on the model's own verified outputs barely moved the metric (three attempts: -13, +3, 0 points first-attempt); test-time revision with grader feedback was a large free gain (+29 points per chain); **30 rounds of RL against the grader took first-attempt fast_1 on KernelBench L2 from 26.5% to 59.8%** (TF32 reference; Claude Opus 5.5 zero-shot: 68-69%), and to 79% with two revisions. The gain is real under equal compute and survives hand checks, but it is **format-specific**: on a second benchmark with a different task format (KernelBenchX) the RL model is no more correct than the untrained one. Total spend ~$983.
+
+## 2. Definitions (use these words consistently)
+
+- **Strict fast_1** (the metric everywhere unless stated): the answer (a) passes a static check, (b) is numerically correct on every timed trial and on up to 2 input-shape variants (atol = rtol = 1e-2, as KernelBench for fp32), (c) does all compute in `@triton.jit` kernels (Triton launches are counted; every torch op run in `forward` is audited; only allocation/view/copy ops are allowed), and (d) is faster than the PyTorch reference. "fast" in tables = status ok and speedup > 1.02 (noise margin) unless a table says > 1.0.
+- **Standard reference**: PyTorch eager with default settings. **TF32 reference** (`KG_REF_TF32=1`): PyTorch with TF32 enabled for matmul/cuDNN. TF32 is the **headline since Dec 3 (user decision)** because part of the matmul-task speedup under the standard reference was a precision setting, not a better kernel (see "Finding: ... TF32"). All Exp 4/5 numbers are TF32; Exp 1-3 numbers are standard unless marked.
+- **Grader**: `grader/` on Modal app `kernel-grader`, GPU L4, torch 2.15.0, triton 3.9.0; version g7; cheat suite 20/20 (`tests/`, `results/cheat_suite_L4.json`). Candidate runs in an isolated worker; the reference runs in a separate trusted worker. 5 timed trials for hard/RL tasks, 10 for KernelBench (fewer for clearly slow candidates).
+- **Attempt types**:
+  - *First attempt / one-shot (@1)*: one sample, no feedback; reported as the mean over k samples per task.
+  - *Best of n*: n independent first attempts, task counts if any succeeds.
+  - *Chain with revisions*: first attempt, then up to 2 revisions; each revision sees the task, the previous code (not its reasoning) and the grader's feedback (error text, mismatch size, or timing vs PyTorch). Stops at the first success. "1/2/3 turns" = 0/1/2 revisions allowed. Chain "solved" = status ok and speedup > 1.02.
+  - *Any of n chains*: n independent chains, task counts if any chain succeeds.
+- **Confidence intervals**: paired bootstrap over tasks, 5,000 resamples, 95%.
+- **Sampling settings**: temperature 0.7 for all evaluation; Inkling thinking effort 0.3 (default 0.9 is much worse: over half the samples never emit code); max tokens 16,384, except RL-trained weights at 24,576 (the limit they were trained with from round 6). Claude Opus 5.5: effort high, batch API, same prompt.
+- **Prompt** (`kopt/prompt.py`): rules exactly as the grader enforces them + one worked example that is not a KernelBench task. Same prompt for every model.
+
+## 3. Test sets
+
+| set | size | used for | file / spec |
+|---|---|---|---|
+| KernelBench Level 2 | 100 tasks | the target; evaluation only, never trained on, never used to pick checkpoints | `kb:2` (`kopt/kernelbench.py`) |
+| KernelBench Level 1 | 66 of 100 run on the L4 | report only | `kb:1` |
+| easy synthetic held-out | held-out split of `tasks/synth` | checkpoint selection for Exp 2 / 2b | `tasks/synth/` |
+| hard synthetic held-out | 200 tasks | checkpoint selection for Exp 4 and RL | `tasks/hard/val.jsonl` |
+| hard synthetic train | 1,500 tasks | SFT data and RL tasks | `tasks/hard/train.jsonl` |
+| KernelBenchX | 170 of 176 usable | second-benchmark generalization check | `kopt/kbx_fetch.sh` -> `data/kbx/` (gitignored) |
+
+Training tasks are synthetic operator compositions in the style of Level 2 (`kopt/synth.py`); no KernelBench source text appears in them (normalized exact-match check, 0 overlaps).
+
+## 4. Models and checkpoints
+
+| name in tables | what it is | Tinker path |
+|---|---|---|
+| untrained Mini | `thinkingmachines/Inkling-2-Mini`, effort 0.3 | base model |
+| code-only SFT (Exp 2) | SFT on verified fast kernels (Claude's and Mini's), targets without reasoning | see `results/training/` |
+| with-reasoning SFT (Exp 2b) | SFT on Mini's own verified fast samples incl. reasoning; epoch 2 selected | `tinker://704c6808-aa6c-5c64-acfc-78ddcd6f086e:train:0/sampler_weights/exp2b_sft-ep2` |
+| repair-trained SFT (Exp 4, `exp4b_sft`) | SFT on 733 first attempts + 2,000 successful revisions; loss on the final answer only | `tinker://8ecd63a4-333a-5f25-8450-766e3a49da25:train:0/sampler_weights/exp4b_sft-ep1` |
+| **RL round 30** (Exp 5, `rl1`) | 30 RL rounds starting from `exp4b_sft` | `tinker://0739488f-c8d8-5594-8ada-11338645e117:train:0/sampler_weights/rl1-after-r29` (state: `.../weights/rl1-state-r29`; all 30 in `results/rl/rl1/progress.json`) |
+| Claude Opus 5.5 | zero-shot reference ("teacher"), first attempts only | API |
+| Inkling 2 Small; Qwen3.5-4B / 9B | zero-shot baselines only (Exp 1) | Tinker base models |
+
+All fine-tunes are LoRA rank 32. A faulty first repair fine-tune (`exp4_sft`, loss also on failed history turns) exists and must not be used. Inkling 2 Mini's parameter count was never confirmed; say "small model" or name it. Tinker checkpoints may expire; paths are the only copy of the weights.
+
+**RL recipe (Exp 5; `kopt/rl.py`).** Per round: 128 hard training tasks x 4 first attempts at temperature 1.0; reward 0 if not strict-correct, 0.3 + 0.2*min(s,1) if correct but not faster (speedup s <= 1.02), 0.8 + 0.2*min(log2 s, 2)/2 if faster (capped at 4x); advantage = reward minus the task's mean over its 4 attempts; tasks with identical rewards dropped; importance-sampling policy gradient on the sampled tokens; Adam lr 5e-5, batch 32, ~15 steps per round. 30 rounds = 3,840 task-rounds, 15,360 graded attempts. Reward was frozen before the run and never changed. Only change mid-run: max tokens 16,384 -> 24,576 at round 6.
+
+## 5. Results (all in one place)
+
+**5.1 KernelBench Level 2, TF32 reference (headline). 100 tasks, 4 chains per task, run once.** Files: `results/exp4/kb/{base,sft,opus}`, `results/rl/kb/rl30`.
+
+| model | first attempt | after 1 revision | after 2 revisions | any of 4 chains (2 rev.) | attempts per chain |
+|---|---|---|---|---|---|
+| untrained Mini | 0.265 | 0.440 | 0.578 | 0.78 | 2.29 |
+| repair-trained SFT | 0.258 | 0.468 | 0.627 | 0.82 | 2.27 |
+| **RL round 30** | **0.598** | **0.733** | **0.790** | 0.84 | 1.67 |
+| Claude Opus 5.5 (k=2) | 0.69 (0.68 with the 1.02 margin) | not run | not run | best of 2 first attempts: 0.80 | 1 |
+
+RL vs untrained: +0.333 [+0.253, +0.412] first attempt; +0.292 [+0.225, +0.360] after 1 revision; +0.212 [+0.155, +0.273] after 2. Repair-trained vs untrained: -0.007 [-0.068, +0.052]; +0.028 [-0.028, +0.083]; +0.050 [+0.003, +0.100].
+Equal compute: one RL attempt (0.598) > best of 4 untrained first attempts (0.47); one RL chain (0.79 at 1.67 attempts) ~ best of 4 untrained chains (0.78 at ~9.2 attempts).
+First-attempt status counts (of 400), untrained / RL: ok 225 / 302, runtime_error 77 / 26, wrong_output 66 / 56, no_code 14 / 3. Median speedup of fast answers 1.36x / 1.35x. RL: 38 answers above 3x on 17 tasks, 11 above 10x.
+Degenerate tasks (reference output does not depend on the input; `results/degenerate_L2.json`): L2_9, L2_36, L2_42, L2_80, L2_83. First-attempt fast_1 without them: untrained 0.263, RL 0.597, Claude 0.668 - no material change.
+Hybrid scoring (PyTorch compute allowed) gives identical numbers: no model produced hybrid code (section "Hybrid vs strict").
+
+**5.2 KernelBench Level 2, standard reference (Exp 1-3; older grader rows g4-g6).** Files: `results/exp1`, `results/exp2`, `results/exp2b`, `results/exp3`.
+
+| model | k | correct@1 | fast_1@1 | best of 2 | best of 4 | best of 8 |
+|---|---|---|---|---|---|---|
+| Claude Opus 5.5 | 2 | 0.855 | 0.730 | 0.840 | | |
+| Inkling 2 Small, effort 0.3 | 4 | 0.743 | 0.448 | | 0.690 | |
+| Inkling 2 Small, effort 0.9 | 4 | 0.305 | 0.165 | | 0.380 | |
+| Inkling 2 Mini, effort 0.3 (untrained) | 8 | 0.576 | 0.388 | 0.526 | 0.628 | 0.680 |
+| Inkling 2 Mini, effort 0.9 | 8 | 0.250 | 0.168 | | | 0.400 |
+| Qwen3.5-9B / Qwen3.5-4B | 8 | 0.000 | 0.000 | | | 0.000 |
+| Mini, code-only SFT | 8 | 0.339 | 0.256 | 0.341 | 0.423 | 0.500 |
+| Mini, with-reasoning SFT | 8 | 0.611 | 0.417 | 0.555 | 0.654 | 0.720 |
+
+Chains, standard reference (Exp 3): untrained 0.388 / 0.561 / 0.677 for 1/2/3 turns (any of 8 chains at 3 turns: 0.850); with-reasoning SFT 0.417 / 0.604 / 0.698 (0.840). The same untrained 4 chains used in 5.1, graded on the standard reference: 0.378 / 0.555 / 0.667.
+
+**5.3 Hard synthetic held-out, TF32 reference. 200 tasks x 4.** Files: `results/exp4/val_*`, `results/rl/rl1/graded_val*`.
+
+| model | first attempt | after 1 revision | after 2 revisions | best of 4 first attempts | correct, first attempt |
+|---|---|---|---|---|---|
+| untrained Mini | 0.264 | 0.441 | 0.560 | 0.465 | 0.657 |
+| repair-trained SFT | 0.276 | 0.469 | 0.593 | 0.485 | 0.686 |
+| RL round 6 / 12 / 18 / 24 | 0.384 / 0.421 / 0.426 / 0.526 | not run | not run | 0.615 / 0.605 / 0.615 / 0.720 | 0.760 / 0.750 / 0.792 / 0.802 |
+| **RL round 30** | **0.540** | not run | not run | 0.720 | 0.790 |
+
+RL round 30 vs untrained +0.276 [+0.230, +0.324]. RL rows use the 24,576-token limit; the others 16,384 (round 6 at 16,384 scored 0.371). Per-round training curves: `results/rl/rl1/log.jsonl` and the tables in the Exp 5 sections.
+
+**5.4 Easy synthetic held-out, standard reference (Exp 2 / 2b):** untrained 0.464 first attempt (0.670 best of 4); code-only SFT best epoch 0.403 (0.615); with-reasoning SFT epoch 2 0.492 (0.710).
+
+**5.5 KernelBench Level 1 (report only).** TF32, 66 tasks, 4 first attempts: untrained 0.125, RL round 30 0.174 (+0.049 [+0.004, +0.102]); correct 0.492 -> 0.568; any of 4 fast 0.212 -> 0.227. Standard reference (Exp 1 table, labelled "56 tasks"): Claude 0.375, Small 0.295, Mini 0.277 - **that table's task subset could not be reproduced**; on the 66 runnable tasks the untrained Mini's standard-reference figure is 0.235. Treat Exp 1 Level 1 numbers as approximate.
+
+**5.6 KernelBenchX (second benchmark). 170 tasks x 4 first attempts.** Files: `results/kbx/`.
+
+| | untrained Mini | RL round 30 | diff |
+|---|---|---|---|
+| runs (call) | 0.572 | 0.662 | +0.090 [+0.049, +0.131] |
+| correct by the benchmark's harness (exe) | 0.341 | 0.346 | +0.004 [-0.038, +0.047] |
+| correct, all compute in Triton | 0.328 | 0.324 | -0.004 [-0.044, +0.038] |
+| correct, any of 4 | 0.453 | 0.482 | |
+
+Compile errors 130 -> 52, wrong outputs 157 -> 215 (of 680). Fusion category 0.31 -> 0.23. Speed is not informative there (small test inputs; median correct attempt 0.67x for both).
+
+**5.7 SFT loss curves** (`results/training/*_train.jsonl`): code-only 0.094 -> 0.073 -> 0.062 (train); with-reasoning 0.219 -> 0.209 -> 0.201 (train); repair-trained held-out loss 0.2555 -> 0.2473.
+
+## 6. The story in order (what each experiment showed)
+
+1. **Exp 0-1.** Built and validated the grader first. Zero-shot: Claude 0.73, Mini 0.39 (effort 0.3), Qwen small models 0. Thinking effort matters more than model size within Inkling (0.9 -> 0.3 more than doubles fast_1).
+2. **Exp 2 (negative).** SFT on code-only targets: the model stopped reasoning and correctness collapsed (0.388 -> 0.256), though correct kernels got faster.
+3. **Exp 2b (small).** SFT on its own verified samples with reasoning kept: +0.03, inside noise for one sample, clearer at best-of-8.
+4. **Exp 3 (large, no training).** Harder synthetic tasks; revision with grader feedback: 0.39 -> 0.68 per chain on L2.
+5. **TF32 finding.** Some "speedups" on matmul tasks were PyTorch running at higher precision than the kernel; switched the headline reference.
+6. **Exp 4 (small).** SFT on its own repairs: nothing on the first attempt, +0.05 after two revisions. Includes a wasted run from a loss-mask bug (the renderer trains on every assistant turn).
+7. **Exp 5 (large).** RL against the grader: first-attempt 0.265 -> 0.598 on L2. Progress came in steps (rounds 0-6, 18-24), not smoothly.
+8. **Checks.** Level 1: small gain, no harm. KernelBenchX: no transfer. Hybrid = strict (models never wrote hybrid code).
+
+Lesson the notes support: for this task, SFT on outputs the model can already produce adds little; a verifiable reward (RL) or verifiable feedback at test time (revisions) is what moves the metric.
+
+## 7. Caveats that must appear in the write-up
+
+- **Scope of the gain.** Demonstrated on KernelBench L2 and on held-out tasks of the training genre; absent on KernelBenchX. Describe as "better at KernelBench-style module rewrites", not "better at Triton in general".
+- **Token limits differ** between the RL rows (24,576) and the others (16,384). Untrained Mini was cut off on ~2.5% of attempts at 16,384, so the effect is at most a couple of points.
+- **KernelBench L2 with RL weights was run once** (4 chains). No repeat run.
+- **Claude and Inkling 2 Small were never run with revisions**, and Inkling 2 Small / Qwen were never run under the TF32 reference.
+- **Not comparable to published numbers** (see "Differences from stock KernelBench" in Exp 1): `eval()` mode, stricter Triton-only rule, shape variants, fresh inputs per trial, L4 not L40S, TF32 reference. Frontier baselines in other papers score 19-29% on L2 where Claude scores 68-73% here.
+- **Never measured against `torch.compile`.**
+- **One GPU type (L4), fixed input shapes, fp32, tolerance 1e-2.**
+- **Hand review of >3x speedups is partial.** Read and found legitimate: 10 L2 kernels in Exp 1; 2 RL training kernels (148x, 121x: ConvTranspose3d + global mean collapsed algebraically); 2 held-out tasks; L2_22 and L2_7 with RL weights. Not all of the 17 L2 tasks (RL) or the Level 1 answers above 3x (17 attempts, max 19.5x on L1_79) have been read.
+- **Costs are partly estimates.** Modal is billed through Dec 3 ($333); Dec 4-5 Modal (~$132) is estimated. Tinker and Claude are token counts x list price. Unresolved: on Dec 2 Tinker's usage report showed ~4x my computed figure for Inkling 2 Mini training (the report is org-wide and included other usage); training is ~$190 of the Tinker total, so the true bill could be higher. The owner should reconcile from the Tinker console.
+- **Mistakes made and fixed** (worth a line each): Exp 4 loss-mask bug (~$47); KernelBenchX prompt used `torch.div`-style names (~$2.6, fixed before any result was used); I predicted a plateau at RL round 18 and was wrong; Exp 1 Level 1 task count.
+
+## 8. Related work looked at (Dec 5; verify against the papers before citing numbers)
+
+Read in full text: DRTriton. Others: abstracts and keyword passages only.
+- **DRTriton** (arXiv 2603.21465; Qwen-2.5-Coder-7B): SFT on 2,026 single-operator pairs, then curriculum RL (DRPO, separate correctness and log-speed signals) on 100k synthetic programs x 8 rollouts, 8 H100s ~10 days. Its 92% on KernelBench L2 ("Faster1" vs eager) is **with a test-time fragment search that keeps PyTorch for non-replaced operators** (hybrid, best of many verified candidates); vs `torch.compile` 56%; the same search lifts Claude Sonnet 4.5 from 19% to 68%. No without-search KernelBench number is reported; on their own synthetic set the model alone gets 54% (2 operators), 10% (5), 0% (20).
+- **TritonRL** (arXiv 2510.17891; 8B): closest rule to ours - code deferring computation to PyTorch modules is invalid (linter + LLM judge). Says L2 fusion "remains a significant open challenge". Exact L2 figures not extracted.
+- **Dr. Kernel** (arXiv 2602.05885; 14B and 8B, KernelGym): multi-turn RL, hacking checks, profiling-based rewards against "lazy optimization"; L2: 31.6% of kernels >= 1.2x vs Claude 4.5 Sonnet 26.7%, GPT-5 28.6% (from the abstract).
+- **KernelZero** (arXiv 2609.33074): reports Triton L2 fast_1@1 65.4 (from a search summary; hybrid policy not found).
+- **KernelBenchX** (arXiv 2605.04956) and **TritonBench** (arXiv 2502.14752): benchmarks.
+Scale comparison: this project used ~15k RL rollouts; DRTriton ~800k.
+Assistant's view given to the user (opinion, Dec 5): hybrid-with-fallback is more deployable today; fully fused generation is the scarcer capability and the right generator to put inside a hybrid search.
+
+## 9. Decisions the user made (do not relitigate)
+
+- Strict Triton-only metric and L4 GPU ("keep strict and L4").
+- Model: Inkling 2 Mini at thinking effort 0.3.
+- Slower-than-PyTorch solutions excluded from training sets.
+- TF32 reference is the headline; standard reference reported alongside.
+- Modal `kernel-grader` capped at ~20 containers.
+- No further training for the other task format (declined Dec 5); proceed to write-up.
+- Standing rules: cost estimate and approval before any experiment; never train on KernelBench; KernelBench not used for checkpoint selection.
+
+## 10. Where everything is
+
+- `NOTES.md` - this file. `README.md` - short pointer.
+- `grader/` - `harness.py`, `worker.py`, `static_check.py`, `modal_app.py` (app `kernel-grader`); `kbx_worker.py`, `kbx_modal.py` (app `kernel-grader-kbx`).
+- `tests/` - cheat kernels and honest controls; `python -m tests.run_suite --modal`.
+- `kopt/` - `prompt.py`, `sample.py`, `grade.py`, `refine.py` (chains), `chain_report.py` (paired comparison of two chain dirs), `synth.py` (task generators), `sft.py`, `sft_repair.py`, `rl.py`, `kbx.py`; experiment drivers `exp2b.sh`, `exp4_*.sh`, `rl_pilot.sh`, `rl_full.sh`, `rl_kb.sh`, `rl_l1.sh`, `kbx_fetch.sh`.
+- `tasks/` - synthetic task sets (`synth/`, `hard/train.jsonl`, `hard/val.jsonl`).
+- `results/` - every graded file behind every number (per experiment; `results/rl/rl1/log.jsonl` = per-round RL metrics; `results/training/` = loss logs and checkpoint lists).
+- `artifacts/` - gzipped model outputs (samples with code and text) per experiment, incl. `artifacts/rl/rl1_samples_train_r0-29.jsonl.gz` (all 15,360 RL training attempts, code only).
+- **Not in git** (`runs/`, `data/` are gitignored and lived only in the cloud container): RL rollouts with token ids and log-probs (3.9 GB; not recoverable, not needed for the write-up), logs, the fetched KernelBenchX copy (re-fetch with `./kopt/kbx_fetch.sh`). Scripts read from `runs/`; to recompute a table from a fresh clone, point them at `results/` (same file names) and gunzip samples from `artifacts/` where a script needs the code.
+
+Recomputing headline tables from a clone:
+```bash
+# chains: paired comparison (needs graded_t1..t3.jsonl in each dir; these are in results/)
+python -m kopt.chain_report kb:2 results/exp4/kb/base results/rl/kb/rl30 4
+python -m kopt.kbx report results/kbx/graded_base.jsonl results/kbx/graded_rl30.jsonl   # needs data/kbx (kbx_fetch.sh)
+```
+(`chain_report` loads KernelBench via `kopt/kernelbench.py`, which downloads the dataset from Hugging Face.)
+
+Environment to rerun anything: Python with `tinker`, `tinker_cookbook`, `modal`, `anthropic`; environment variables `TINKER_API_KEY`, `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET`, `CLAUDE_API_KEY` (names only; no key material is in the repo). Modal workspace used: `cerebellum-labs`; apps `kernel-grader` and `kernel-grader-kbx` are deployed there and can be stopped if no more grading is planned. `KG_REF_TF32=1` selects the TF32 reference; `KG_MAX_CONTAINERS` caps containers.
+
+After the repository moves to an organization: update the git remote; the `Claude-Session` links in commit messages point to the original author's sessions and will not open for others; work was pushed to both `main` and `claude/practical-albattani-i6jffd` (identical).
+
+## 11. Open items (none are blocking the write-up)
+
+1. Finish reading the >3x kernels (L2 with RL weights: 17 tasks; Level 1: 17 attempts) - no compute cost.
+2. Reconcile Tinker and Modal bills against the ledger.
+3. Verify every related-work number against the paper tables.
+4. Optional, each needs an estimate and approval: grade existing RL attempts against `torch.compile` (no new sampling); Claude and Inkling 2 Small with revisions; Inkling 2 Small on the held-out and TF32 sets; a repeat of the L2 run for run-to-run variance.
+
+## 12. Suggested write-up outline
+
+1. Question and constraints (small model, ~$1k, strict metric, clean test set).
+2. Grader and why strictness matters (cheat suite, TF32 finding, hand review).
+3. Baselines (5.2) and the effort-setting result.
+4. What did not work: three SFT variants (5.2, 5.1, 5.3) and why.
+5. What worked without training: revisions (5.2 chains).
+6. RL: recipe, curve, held-out and KernelBench results, equal-compute comparison (5.1, 5.3).
+7. Limits: KernelBenchX (5.6), Level 1 (5.5), caveats (section 7).
+8. Relation to prior work (section 8) and cost (ledger).
