@@ -571,3 +571,22 @@ By category, exe (untrained / RL): Fusion (59 tasks) 0.31 / 0.23; Math 0.50 / 0.
 - Differences from the paper's protocol: our prompt (adds the Triton-only rule; no retrieval or examples), L4 + torch 2.15/triton 3.9, 170 tasks, our timing. Correctness numbers are comparable in kind, not exactly.
 
 **Cost.** Tinker ~$14 from token counts (25.5M output tokens incl. the discarded samples). Modal ~$4 for KernelBenchX (13,600 grading seconds) and ~$6 for Level 1, estimated. Level 1 sampling ~$1.
+
+## 2026-12-05 - Hybrid vs strict: the two numbers are identical
+
+Asked for a hybrid-style figure (correct with PyTorch compute allowed, a kernel still has to run) next to the strict one, for comparison with papers that allow hybrid output. From the graded files, first attempts:
+
+| set | model | strict correct | hybrid correct | strict fast_1 | hybrid fast_1 | attempts with status torch_compute |
+|---|---|---|---|---|---|---|
+| KernelBench L2 (TF32) | untrained Mini | 0.562 | 0.562 | 0.265 | 0.265 | 0 of 400 |
+| KernelBench L2 (TF32) | repair-trained | 0.565 | 0.565 | 0.258 | 0.258 | 0 of 400 |
+| KernelBench L2 (TF32) | RL round 30 | 0.755 | 0.755 | 0.598 | 0.598 | 0 of 400 |
+| KernelBench L2 (TF32) | Claude Opus 5.5 | 0.825 | 0.825 | 0.680 | 0.680 | 0 of 200 |
+| hard held-out | untrained Mini | 0.657 | 0.657 | 0.264 | 0.264 | 0 of 800 |
+| hard held-out | RL round 30 | 0.790 | 0.790 | 0.540 | 0.540 | 0 of 800 |
+
+The models do not write hybrid code. Across all 30 RL training rounds (15,360 graded attempts) exactly one attempt ran PyTorch compute in `forward` (round 0). The prompt states the rule and every model tested follows it; this was already true in Exp 1 before any training. So the strict rule cost nothing in score here, and the RL penalty for hybrid code was almost never applied.
+
+Caveat on what this hybrid number is: it is "what these models produced, scored leniently", not "what a model prompted or trained to produce hybrid code would score". DRTriton-style fragment search (replace some operators, keep PyTorch for the rest) was not run.
+
+Side finding: 19 of the RL model's 1,200 evaluation attempts were rejected as "no @triton.jit kernel defined". These are not hybrid attempts: the final code block holds only the `ModelNew` class (or a stub with `...`) and the kernels are in an earlier block or missing. The prompt asks for a single block, so they stay failures.
