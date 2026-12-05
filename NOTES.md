@@ -17,8 +17,9 @@ Newest entries at the bottom. Every experiment has a cost estimate (approved bef
 | Exp 5 pilot: RL against the grader, 6 rounds | done - **held-out first-attempt fast rate 0.276 -> 0.371** (+0.095, CI [+0.062,+0.130]) |
 | Exp 5 full run: RL to 30 rounds (24,576-token limit) | done - **held-out first-attempt fast rate 0.264 untrained -> 0.540** |
 | KernelBench L2 with the round-30 RL weights (TF32, run once) | done - **fast_1 first attempt 0.265 -> 0.598; 0.79 with 2 revisions** (Claude Opus 5.5 first attempt: 0.69) |
-| Next step | to be agreed: second-benchmark generalization check, full >3x hand review |
-| Second benchmark | not started |
+| KernelBench Level 1 with the RL weights (report only, TF32) | done - fast_1 first attempt 0.125 -> 0.174 on 66 tasks |
+| Second benchmark: KernelBenchX (170 usable tasks) | done - **no transfer**: correct 0.341 untrained vs 0.346 RL; fewer compile errors, more wrong outputs |
+| Next step | to be agreed with the user |
 
 ## Cost ledger
 
@@ -34,7 +35,8 @@ Newest entries at the bottom. Every experiment has a cost estimate (approved bef
 | 5p | RL pilot (6 rounds + held-out scoring) | ~$55 | yes | ~$54: Tinker ~$32 from tokens, Modal ~$21 estimated (not yet read from billing) |
 | 5 | RL rounds 6-29 + held-out checks every 6 rounds | ~$235 (cap $290) | yes | ~$251: Tinker ~$162 from tokens, Modal ~$89 estimated (not yet read from billing) |
 | 5k | KernelBench L2 with RL weights | (in Exp 5 estimate) | yes | ~$12 |
-| | **Total to date** | | | **~$958**: Modal $333 billed, Tinker ~$224 and Claude ~$84 from token counts |
+| 6 | KernelBench Level 1 with RL weights + KernelBenchX check | ~$5 + ~$25 (cap $40) | yes | ~$7 + ~$18 (Tinker ~$14 from tokens incl. ~$2.6 wasted on a prompt bug; Modal estimated) |
+| | **Total to date** | | | **~$983**: Modal $333 billed, Tinker ~$224 and Claude ~$84 from token counts |
 
 Billing reconciliation, 2026-12-02 09:45 UTC:
 - **Modal** is billed: $61.53 on Dec 1 and $110.52 on Dec 2 for `kernel-grader`.
@@ -522,3 +524,50 @@ RL vs untrained, paired bootstrap over tasks: 1 turn +0.333 [+0.253, +0.412]; 2 
 **Hand review.** Read L2_22 (matmul + scale + clamp fused, then LogSumExp+Mish kernel; 1.22x) and L2_7 (Conv3d + 4 activations + bias in one tl.dot kernel; 3-4x): both legitimate, no torch compute. The 17 tasks with a >3x answer have not all been read; L2_80 (degenerate, output identically zero) is among them as before.
 
 **Cost.** 668 attempts: Tinker ~$4 from tokens, Modal ~$8 estimated. ~$12.
+
+## 2026-12-05 - KernelBench Level 1 with the RL weights (report only)
+
+`kopt/rl_l1.sh`. Round-30 weights, 4 first attempts per task, 24,576-token limit, TF32 reference. Untrained row: the Exp 1 first attempts (i < 4) regraded under the same reference. 66 of 100 Level 1 tasks run on the L4 (34 are infra/ref errors on both sides). Files: `results/rl/l1/`.
+
+| | untrained | RL round 30 | diff (paired bootstrap) |
+|---|---|---|---|
+| fast_1, first attempt | 0.125 | 0.174 | +0.049 [+0.004, +0.102] |
+| correct | 0.492 | 0.568 | +0.076 [+0.008, +0.144] |
+| any of 4 fast | 0.212 | 0.227 | |
+
+Small gain, no harm. Any-of-4 barely moves: no new Level 1 tasks solved. 17 attempts above 3x (max 19.5x on L1_79) not yet read.
+
+**Correction to Exp 1.** The Exp 1 Level 1 table says 56 usable tasks; the graded files have 66 tasks with no infra error. On those 66 the untrained Mini's standard-reference fast_1@1 is 0.235, not the 0.277 in that table. I have not found which 56-task subset the table used; treat the Exp 1 Level 1 numbers as approximate until reconciled.
+
+## 2026-12-05 - Second benchmark: KernelBenchX - the RL gain does not transfer
+
+**Why this benchmark.** KernelBenchX (arXiv 2605.04956, 176 tasks, 15 categories; builds on TritonBench with stricter checks). Tasks are standalone functions specified in words (description, signature, math), not nn.Modules with source to rewrite; categories include linear algebra, indexing, losses, quantization, optimizers. Never used for training or checkpoint selection.
+
+**Port** (`kopt/kbx_fetch.sh`, `grader/kbx_worker.py`, `grader/kbx_modal.py`, `kopt/kbx.py`). Tasks and metadata from the Hugging Face dataset; the benchmark's `EVAL/1_exe_acc.py` and `utils/` are fetched unmodified and its `compare_python_files` decides correctness (seeded run of candidate+test vs golden+test, rtol=atol=1e-5 for fp32, custom thresholds for 6 tasks). Stages as in the benchmark: entry check -> call (file runs) -> exe (matches golden). Added by us and reported separately: an audit of the entry function (Triton launches per call, non-trivial torch ops) and timing of the task's test function against the golden PyTorch implementation (interleaved, median of 15).
+
+**Validation.** Six hand-written cases behave as intended (correct Triton passes; slightly wrong fails; pure PyTorch passes but is flagged not-Triton; missing entry, compile error, infinite loop caught). Golden solutions: 170/176 pass. The 6 that fail are excluded everywhere: Optimizer/{SGD,AdamW,Lion,RMSProp} (entry check needs a callable named after the file; the test calls `*_step`), Fusion/fused_cholesky_solve (golden uses removed `torch.cholesky`), Index/scatter (golden does not match itself). Golden-vs-golden timing: median 0.97, 95th percentile 1.00, 2 of 170 above 1.10 -> "faster" here means > 1.10x.
+
+**Prompt.** Benchmark description + wrapper entry + math + notes, plus this project's "all compute in Triton" rule. No worked example, no PyTorch reference code. Bug found and fixed before any result was used: metadata `name` is `torch.div` etc. for 75 tasks while the tests call `div`; the first prompt used the metadata name and ~40% of attempts had no usable entry. Those 75 tasks were resampled for both models with the file stem as the name (~$2.6 wasted).
+
+**Result** (170 tasks x 4 first attempts, temperature 0.7, effort 0.3; untrained at 16,384 tokens, RL at 24,576). Files: `results/kbx/`.
+
+| | untrained Mini | RL round 30 | diff (paired bootstrap over tasks) |
+|---|---|---|---|
+| call (runs) | 0.572 | 0.662 | +0.090 [+0.049, +0.131] |
+| exe (correct by the benchmark's harness) | 0.341 | 0.346 | +0.004 [-0.038, +0.047] |
+| correct and all compute in Triton | 0.328 | 0.324 | -0.004 [-0.044, +0.038] |
+| correct, Triton only, > 1.10x | 0.019 | 0.022 | +0.003 [-0.006, +0.012] |
+| correct, any of 4 | 0.453 | 0.482 | |
+
+Statuses (of 680): untrained ok 232, call_fail 242 (130 Triton compile errors), exe_fail 157, entry_fail 21, no_code 26; RL ok 235, call_fail 189 (52 compile errors), exe_fail 215, entry_fail 22, no_code 19.
+
+By category, exe (untrained / RL): Fusion (59 tasks) 0.31 / 0.23; Math 0.50 / 0.62; Activation 0.38 / 0.65; Loss 0.62 / 0.71; Index 0.60 / 0.40; MatrixMultiply 0.30 / 0.17; LinearAlgebra 0.09 / 0.10; small categories are noisy.
+
+**Reading.**
+- The KernelBench gain does not carry over. Correctness is flat (+0.004, interval spans zero). The RL model writes code that compiles and runs more often (compile errors 130 -> 52) but the extra runs land in wrong-output (exe_fail 157 -> 215), so the net is zero.
+- Fusion, the category closest to KernelBench Level 2 in spirit, got worse (0.31 -> 0.23). These tasks are specified in words with options like dropout/training flags and `out=`; the RL model was only ever rewarded for reproducing a module whose source it could read.
+- Speed is not informative on this benchmark as we measure it: test inputs are small (golden ~1-2 ms per test function), median speedup of correct attempts is 0.67 for both models, and only ~2% are > 1.10x. The benchmark's own speed metric (vs golden timings recorded on other GPUs) was not reproduced.
+- What the RL run learned is therefore specific to the task format it trained on (PyTorch module in, fused ModelNew out), not a general improvement in writing correct Triton. The KernelBench result stands, but it should be described as in-format generalization.
+- Differences from the paper's protocol: our prompt (adds the Triton-only rule; no retrieval or examples), L4 + torch 2.15/triton 3.9, 170 tasks, our timing. Correctness numbers are comparable in kind, not exactly.
+
+**Cost.** Tinker ~$14 from token counts (25.5M output tokens incl. the discarded samples). Modal ~$4 for KernelBenchX (13,600 grading seconds) and ~$6 for Level 1, estimated. Level 1 sampling ~$1.
