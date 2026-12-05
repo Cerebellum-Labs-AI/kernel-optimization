@@ -33,7 +33,7 @@ Math: {math}
 Other: {other}
 
 Rules:
-- Define a top-level Python function named `{name}` with the signature given above. It will be called with CUDA tensors.
+- Define a top-level Python function named exactly `{name}` (a plain `def {name}(...)`, not an attribute of `torch`) with the arguments given above. It will be called with CUDA tensors.
 - All computation on tensor data must happen inside `@triton.jit` kernels. In the wrapper, PyTorch may only allocate, reshape/view/permute, and copy tensors. Do not call torch math or `torch.nn.functional` on the data.
 - Support every argument, default, dtype and shape the description allows; return the same shape and dtype PyTorch would.
 - Do not modify the inputs in place (unless the description says to). No try/except, no imports other than torch, triton, math.
@@ -55,9 +55,14 @@ def tasks(all_=False):
     return [t for t in json.load(open(META)) if all_ or t["file"] not in BROKEN]
 
 
+def stem(t):
+    """The callable the benchmark's harness and tests look for: the task file's stem (metadata `name` is often `torch.xxx`)."""
+    return os.path.splitext(os.path.basename(t["file"]))[0]
+
+
 def messages(t):
     user = RULES.format(description=t["description"], func_inputs=t["func_inputs"], math=t.get("math") or "n/a",
-                        other=t.get("other") or "n/a", name=t["name"])
+                        other=t.get("other") or "n/a", name=stem(t))
     return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}]
 
 
@@ -103,7 +108,7 @@ def cmd_sample(a):
             msg, _ = renderer.parse_response(seq.tokens)
             text = renderers.get_text_content(msg)
             rows.append({"task": t["file"], "i": i, "model": a.model_path or MODEL, "text": text,
-                         "code": extract(text, t["name"]), "in_tok": prompt.length, "out_tok": len(seq.tokens),
+                         "code": extract(text, stem(t)), "in_tok": prompt.length, "out_tok": len(seq.tokens),
                          "stop": str(seq.stop_reason)})
         return rows
 
